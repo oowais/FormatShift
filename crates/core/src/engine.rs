@@ -107,8 +107,14 @@ impl Engine {
         job.id = id;
         let cancel = Arc::new(AtomicBool::new(false));
         lock_recover(&self.shared.cancellations).insert(id, Arc::clone(&cancel));
-        lock_recover(&self.shared.queue).push_back((job, cancel));
-        self.shared.condvar.notify_one();
+        {
+            // Hold the queue lock across the push and the notification:
+            // notifying without the lock can miss a worker that is between
+            // its predicate check and condvar.wait(), losing the wakeup.
+            let mut queue = lock_recover(&self.shared.queue);
+            queue.push_back((job, cancel));
+            self.shared.condvar.notify_one();
+        }
         Ok(id)
     }
 
@@ -121,8 +127,14 @@ impl Engine {
 
     /// Stop accepting work and join the worker threads.
     pub fn shutdown(self) {
-        self.shared.shutdown.store(true, Ordering::SeqCst);
-        self.shared.condvar.notify_all();
+        {
+            // Same lost-wakeup rule as submit(): set the flag and notify
+            // while holding the queue lock, otherwise a worker between its
+            // predicate check and wait() sleeps forever and join() hangs.
+            let _queue = lock_recover(&self.shared.queue);
+            self.shared.shutdown.store(true, Ordering::SeqCst);
+            self.shared.condvar.notify_all();
+        }
         for worker in self.workers {
             let _ = worker.join();
         }

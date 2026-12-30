@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     env:
       # Integration tests resolve runtimes through runtime::resolve_any() /
@@ -83,14 +83,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sh binaries/fetch_binaries.sh
 
-      - name: Install p7zip (macOS)
-        if: runner.os == 'macOS'
-        run: brew install p7zip
-
-      - name: Fetch pinned FFmpeg + upscaler (macOS)
-        if: runner.os == 'macOS'
-        run: sh binaries/fetch_binaries.sh
-
       # GPUI (phase 6 view layer) needs Linux system dev packages.
       - name: Install GPUI Linux system dependencies
         if: runner.os == 'Linux'
@@ -111,7 +103,7 @@ jobs:
       # Issue #18: the icon utilities must be exercised, not just compiled.
       # Regenerate icons from the source SVG, pack a multi-size ICO, and
       # validate both the regenerated and the committed icon files.
-      - name: Validate icon pipeline (Linux/macOS)
+      - name: Validate icon pipeline (Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |

@@ -34,6 +34,9 @@ Get-ChildItem -Path 'extract' -Filter 'ffprobe.exe' -Recurse |
     Select-Object -First 1 | Copy-Item -Destination './ffprobe.exe'
 
 Remove-Item -Recurse -Force 'extract', $Pkg
+if (-not (Test-Path './ffmpeg.exe') -or -not (Test-Path './ffprobe.exe')) {
+    Write-Error "ffmpeg/ffprobe missing after extracting $Pkg"; exit 1
+}
 
 # --- AI upscaler: realesrgan-ncnn-vulkan (pinned v0.2.0) ---
 $EsrganBase = 'https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0'
@@ -54,6 +57,9 @@ Get-ChildItem -Path 'esrgan-extract' -Filter 'realesrgan-ncnn-vulkan*' -Recurse 
 Get-ChildItem -Path 'esrgan-extract' -Filter 'vcomp*.dll' -Recurse -File |
     Copy-Item -Destination '.'
 Remove-Item -Recurse -Force 'esrgan-extract', $EsrganPkg
+if (-not (Test-Path './realesrgan-ncnn-vulkan.exe')) {
+    Write-Error 'realesrgan-ncnn-vulkan.exe missing after extraction'; exit 1
+}
 
 # --- AI model weights (platform-independent) ---
 # Provenance: mirrors of the canonical Real-ESRGAN ncnn weights; two

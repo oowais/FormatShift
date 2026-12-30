@@ -37,6 +37,7 @@ case "$(uname -s)" in
     find extract -name 'ffmpeg.exe' -exec cp {} ./ffmpeg.exe \;
     find extract -name 'ffprobe.exe' -exec cp {} ./ffprobe.exe \;
     rm -rf extract "$PKG"
+    [ -f ./ffmpeg.exe ] && [ -f ./ffprobe.exe ] || { echo "ERROR: ffmpeg/ffprobe missing after extracting $PKG" >&2; exit 1; }
     ;;
   Linux*)
     # BtbN/FFmpeg-Builds static build, pinned to a dated autobuild.
@@ -46,10 +47,14 @@ case "$(uname -s)" in
     echo "Downloading FFmpeg (Linux, pinned $PKG)"
     curl -fL --retry 3 -o "$PKG" "$BASE/$PKG"
     verify "$PKG" "$SHA"
-    tar -xJf "$PKG"
-    find . -maxdepth 2 -name ffmpeg -path './ffmpeg-*' -exec cp {} ./ffmpeg \;
-    find . -maxdepth 2 -name ffprobe -path './ffmpeg-*' -exec cp {} ./ffprobe \;
-    rm -rf ./ffmpeg-N-* "$PKG"
+    mkdir -p extract && tar -xJf "$PKG" -C extract
+    # Binaries live in <top-dir>/bin/ inside the archive; search the whole
+    # extraction at any depth so a layout change can never silently no-op.
+    find extract -name ffmpeg -type f -exec cp {} ./ffmpeg \;
+    find extract -name ffprobe -type f -exec cp {} ./ffprobe \;
+    rm -rf extract "$PKG"
+    [ -f ./ffmpeg ] && [ -f ./ffprobe ] || { echo "ERROR: ffmpeg/ffprobe missing after extracting $PKG" >&2; exit 1; }
+    chmod +x ./ffmpeg ./ffprobe
     ;;
   Darwin*)
     # evermeet.cx static builds, pinned by version; SHA256 computed from the
@@ -69,6 +74,8 @@ case "$(uname -s)" in
     find extract -name ffmpeg -exec cp {} ./ffmpeg \;
     find extract -name ffprobe -exec cp {} ./ffprobe \;
     rm -rf extract "$FFMPEG_PKG" "$FFPROBE_PKG"
+    [ -f ./ffmpeg ] && [ -f ./ffprobe ] || { echo "ERROR: ffmpeg/ffprobe missing after extraction" >&2; exit 1; }
+    chmod +x ./ffmpeg ./ffprobe
     ;;
   *)
     echo "unsupported OS: $(uname -s)" >&2
@@ -99,6 +106,7 @@ verify "$ESRGAN_PKG" "$ESRGAN_SHA"
 find esrgan-extract -type f -name 'realesrgan-ncnn-vulkan*' -exec cp {} . \;
 find esrgan-extract -type f -name 'vcomp*.dll' -exec cp {} . \; 2>/dev/null || true
 rm -rf esrgan-extract "$ESRGAN_PKG"
+ls realesrgan-ncnn-vulkan* >/dev/null 2>&1 || { echo "ERROR: realesrgan-ncnn-vulkan binary missing after extraction" >&2; exit 1; }
 
 # --- AI model weights (platform-independent) ---
 # Provenance: mirrors of the canonical Real-ESRGAN ncnn weights. At pin

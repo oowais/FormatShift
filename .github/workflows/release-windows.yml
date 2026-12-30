@@ -26,6 +26,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # changelog generation needs tag history
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -88,9 +90,12 @@ jobs:
       # Tag builds also publish to the repo's Releases section.
       # Re-running the same tag fails on duplicate asset names; delete the
       # old assets first if you need to rebuild a release.
+      - name: Generate changelog
+        run: python packaging/generate-changelog.py --to HEAD --title "FormatShift ${{ github.ref_name }}" --output packaging/out/CHANGELOG.md
+
       - name: Publish to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: packaging/out/*
-          generate_release_notes: true
+          body_path: packaging/out/CHANGELOG.md

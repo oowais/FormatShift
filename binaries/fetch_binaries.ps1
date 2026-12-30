@@ -10,12 +10,29 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+# Retry wrapper: download hosts (e.g. gyan.dev) occasionally answer 503
+# under load; the POSIX script gets this from curl --retry, the ps1 needs
+# it explicitly or CI flakes on transient upstream errors.
+function Invoke-DownloadWithRetry {
+    param([string]$Uri, [string]$OutFile, [int]$Attempts = 4)
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile
+            return
+        } catch {
+            if ($i -eq $Attempts) { throw }
+            Write-Host "Download failed (attempt $i/$Attempts), retrying: $($_.Exception.Message)"
+            Start-Sleep -Seconds (5 * $i)
+        }
+    }
+}
+
 $Base = 'https://www.gyan.dev/ffmpeg/builds/packages'
 $Pkg = 'ffmpeg-2026-12-24-git-2e805fa820-full_build.7z'
 $ExpectedSha = '1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08'
 
 Write-Host "Downloading FFmpeg (Windows, pinned $Pkg)"
-Invoke-WebRequest -Uri "$Base/$Pkg" -OutFile $Pkg
+Invoke-DownloadWithRetry -Uri "$Base/$Pkg" -OutFile $Pkg
 
 Write-Host 'Verifying SHA256'
 $ActualSha = (Get-FileHash -Algorithm SHA256 $Pkg).Hash.ToLower()
@@ -44,7 +61,7 @@ $EsrganPkg = 'realesrgan-ncnn-vulkan-v0.2.0-windows.zip'
 $EsrganSha = '1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a'
 
 Write-Host "Downloading realesrgan-ncnn-vulkan (pinned v0.2.0)"
-Invoke-WebRequest -Uri "$EsrganBase/$EsrganPkg" -OutFile $EsrganPkg
+Invoke-DownloadWithRetry -Uri "$EsrganBase/$EsrganPkg" -OutFile $EsrganPkg
 $ActualEsrganSha = (Get-FileHash -Algorithm SHA256 $EsrganPkg).Hash.ToLower()
 if ($ActualEsrganSha -ne $EsrganSha) {
     Write-Error "SHA256 MISMATCH for $EsrganPkg`n  expected: $EsrganSha`n  actual:   $ActualEsrganSha"
@@ -67,8 +84,8 @@ if (-not (Test-Path './realesrgan-ncnn-vulkan.exe')) {
 $ModelsBase = 'https://huggingface.co/edgetools/realesrgan/resolve/main'
 New-Item -ItemType Directory -Force -Path 'models' | Out-Null
 Write-Host 'Downloading AI model weights (pinned)'
-Invoke-WebRequest -Uri "$ModelsBase/realesrgan-x4plus.param" -OutFile 'models/realesrgan-x4plus.param'
-Invoke-WebRequest -Uri "$ModelsBase/realesrgan-x4plus.bin" -OutFile 'models/realesrgan-x4plus.bin'
+Invoke-DownloadWithRetry -Uri "$ModelsBase/realesrgan-x4plus.param" -OutFile "models/realesrgan-x4plus.param"
+Invoke-DownloadWithRetry -Uri "$ModelsBase/realesrgan-x4plus.bin" -OutFile "models/realesrgan-x4plus.bin"
 $ParamSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.param').Hash.ToLower()
 $BinSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.bin').Hash.ToLower()
 if ($ParamSha -ne '35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86') {

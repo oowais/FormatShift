@@ -18,3 +18,7 @@ formatshift-appmodel = { path = "../appmodel" }
 # upgrade deliberately, never floating.
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
+# Issue #20 step 7 spike: GPUI Kit, exact-pinned, default features
+# (official GPUI 0.3.0 backend — NOT GPUI Fast). Evaluation only; the
+# migration steps decide whether it stays.
+gpui-kit = "=1.2.0"

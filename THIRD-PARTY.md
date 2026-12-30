@@ -77,3 +77,17 @@ produces a smooth, plausible 2x image (test `upscale_output_is_plausible_not_noi
 - GPUI's transitive dependencies carry their own licenses (wgpu,
   accesskit, font-kit, etc.); see `cargo license`/dependency tree at
   release time. GPUI requires Rust 1.101+.
+
+## GPUI Kit (issue #20 spike — evaluation in progress)
+
+- `gpui-kit` 1.2.0 (exact-pinned), Apache-2.0 — https://github.com/longbridge/gpui-kit
+- Added to `crates/app` only, default features (official GPUI backend;
+  GPUI Fast NOT enabled). Requires `gpui = "=0.3.0"` exactly — the same
+  pin the app already uses, so the dependency tree resolves one GPUI
+  0.3.0 runtime (verified with `cargo tree` in the step 7 spike).
+- Pulls `gpui-base`/`gpui-component`/`gpui-kit-assets` 1.2.0 (same
+  license) and the compile-time-only `gpui-pre-macros` proc-macro; no
+  additional system libraries on Windows or Linux targets.
+- Status: spike only (issue #20 step 7). The migration steps decide
+  whether it stays; if rejected, this entry and the dependency are
+  removed together.

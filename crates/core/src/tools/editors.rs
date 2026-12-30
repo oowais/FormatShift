@@ -40,6 +40,7 @@ pub fn build_video_editor_args(
     }
 
     // Aspect ratio.
+    let mut filtered_video = false;
     if let Some((ratio, mode)) = options.aspect("aspect") {
         if ratio != "original" {
             if info.width == 0 || info.height == 0 {
@@ -58,7 +59,8 @@ pub fn build_video_editor_args(
                          [fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease[fgfit];\
                          [bgblur][fgfit]overlay=(W-w)/2:(H-h)/2:eval=frame[v]"
                     );
-                    args.extend(["-filter_complex".into(), graph, "-map".into(), "[v]".into()]);
+                    args.extend(["-filter_complex".into(), graph]);
+                    filtered_video = true;
                 }
                 AspectMode::Crop => {
                     let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
@@ -72,11 +74,30 @@ pub fn build_video_editor_args(
         }
     }
 
+    // Explicit stream mapping. Once any -map is present FFmpeg disables
+    // automatic selection for every stream type, so map exactly what the
+    // output should contain: the (possibly filtered) video, the audio
+    // unless muted, and never subtitle/data streams. Default selection
+    // would otherwise pull e.g. SRT subtitles into an MP4 and fail the
+    // muxer, and a filter_complex output would silently drop the audio.
+    if filtered_video {
+        args.extend(["-map".into(), "[v]".into()]);
+    } else {
+        args.extend(["-map".into(), "0:v:0".into()]);
+    }
+
     // Audio.
     if options.flag("mute", false) {
         args.push("-an".into());
     } else {
-        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+        args.extend([
+            "-map".into(),
+            "0:a?".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+        ]);
     }
 
     args.extend([

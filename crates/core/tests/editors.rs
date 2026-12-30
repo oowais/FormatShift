@@ -74,6 +74,8 @@ fn video_editor_defaults() {
     assert_pair(&args, "-c:a", "aac");
     assert_pair(&args, "-movflags", "+faststart");
     assert_pair(&args, "-map_metadata", "-1");
+    assert_pair(&args, "-map", "0:v:0");
+    assert_pair(&args, "-map", "0:a?");
     assert!(!args.iter().any(|a| a == "-vf"), "no filter by default");
     assert!(!args.iter().any(|a| a == "-an"), "audio kept by default");
 }
@@ -91,6 +93,10 @@ fn video_editor_trim_and_mute() {
     assert_pair(&args, "-to", "1.5");
     assert!(args.iter().any(|a| a == "-an"), "muted: {args:?}");
     assert!(!args.windows(2).any(|w| w[0] == "-c:a"), "no audio encode when muted");
+    assert!(
+        !args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a?"),
+        "no audio map when muted: {args:?}"
+    );
 }
 
 #[test]
@@ -101,6 +107,8 @@ fn video_editor_aspect_crop() {
         build_video_editor_args(Path::new("in.mp4"), Path::new("out.mp4"), &options, &info())
             .unwrap();
     assert_pair(&args, "-vf", "crop=128:72");
+    assert_pair(&args, "-map", "0:v:0");
+    assert_pair(&args, "-map", "0:a?");
 }
 
 #[test]
@@ -111,6 +119,8 @@ fn video_editor_aspect_bars() {
         build_video_editor_args(Path::new("in.mp4"), Path::new("out.mp4"), &options, &info())
             .unwrap();
     assert_pair(&args, "-vf", "pad=128:228:(ow-iw)/2:(oh-ih)/2:black");
+    assert_pair(&args, "-map", "0:v:0");
+    assert_pair(&args, "-map", "0:a?");
 }
 
 #[test]
@@ -129,6 +139,9 @@ fn video_editor_aspect_blur_uses_filter_complex() {
     assert!(graph.contains("gblur"), "{graph}");
     assert!(graph.contains("overlay"), "{graph}");
     assert_pair(&args, "-map", "[v]");
+    // Regression: the blurred-aspect mode must not silently drop audio.
+    assert_pair(&args, "-map", "0:a?");
+    assert_pair(&args, "-c:a", "aac");
 }
 
 #[test]
@@ -268,6 +281,18 @@ fn setup() -> Ctx {
         "-c:a", "pcm_s16le", a.to_str().unwrap(),
     ]);
 
+    // MKV with an SRT subtitle stream (regression sample: default stream
+    // selection would pull subrip subs into MP4 outputs and fail).
+    let srt = ctx.path("subs.srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,500\nhello\n").unwrap();
+    run(&[
+        "-i", v.to_str().unwrap(),
+        "-i", srt.to_str().unwrap(),
+        "-map", "0:v", "-map", "0:a", "-map", "1",
+        "-c:v", "copy", "-c:a", "copy", "-c:s", "srt",
+        ctx.path("video_subs.mkv").to_str().unwrap(),
+    ]);
+
     // 64x32 test image (2:1).
     let img = image::RgbaImage::from_fn(64, 32, |x, y| {
         image::Rgba([(x * 4) as u8, (y * 8) as u8, 200, 255])
@@ -351,6 +376,26 @@ fn video_editor_aspect_blur_end_to_end() {
     let out = run_tool(&ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
     let (w, h) = ctx.probe_dims(&out);
     assert_eq!(w, h, "expected square output, got {w}x{h}");
+    // Regression: blurred-aspect mode must keep the audio track.
+    let codecs = ctx.probe_codecs(&out);
+    assert!(codecs.contains("aac"), "blur mode dropped the audio: {codecs}");
+    assert!(codecs.contains("h264"), "video missing: {codecs}");
+}
+
+#[test]
+fn video_editor_drops_subtitle_streams_end_to_end() {
+    // An MKV with SRT subtitles must not fail the MP4 muxer: default
+    // stream selection would pull the subrip stream into the output.
+    let ctx = shared();
+    let out = run_tool(&ctx, "video-editor", &ctx.path("video_subs.mkv"), Options::new())
+        .expect("edit");
+    let codecs = ctx.probe_codecs(&out);
+    assert!(codecs.contains("h264"), "video missing: {codecs}");
+    assert!(codecs.contains("aac"), "audio missing: {codecs}");
+    assert!(
+        !codecs.contains("subrip") && !codecs.contains("srt"),
+        "subtitles must not reach the MP4 output: {codecs}"
+    );
 }
 
 #[test]

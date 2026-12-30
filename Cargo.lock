@@ -1423,7 +1423,7 @@ dependencies = [
 
 [[package]]
 name = "formatshift-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "formatshift-appmodel",
  "formatshift-core",
@@ -1433,14 +1433,14 @@ dependencies = [
 
 [[package]]
 name = "formatshift-appmodel"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "formatshift-core",
 ]
 
 [[package]]
 name = "formatshift-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "hayro",

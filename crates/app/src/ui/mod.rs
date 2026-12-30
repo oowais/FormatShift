@@ -3,6 +3,7 @@
 //! swappable-UI seam, so replacing GPUI means replacing this directory.
 
 pub mod theme;
+pub(crate) mod assets;
 mod detail_panel;
 mod runtime_dialog;
 mod shell;

@@ -12,8 +12,6 @@ use gpui::{rgb, rgba, Rgba};
 pub enum ThemeMode {
     #[default]
     Dark,
-    // Constructed by the sidebar footer theme toggle (issue #20 item 4).
-    #[allow(dead_code)]
     Light,
 }
 
@@ -50,21 +48,24 @@ pub struct ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// Dark starter palette (issue #20 item 2).
+    /// Dark palette (issue #20 item 2): neutral graphite/zinc surfaces
+    /// with the blue accent kept for actions and selection. Chosen by
+    /// the maintainer in the modern-palette review over a deep-navy
+    /// candidate; brighter borders and muted text keep WCAG contrast.
     pub fn dark() -> Self {
         Self {
-            bg: rgb(0x0e0e12),
-            surface: rgb(0x17171d),
-            sidebar: rgb(0x121218),
-            surface_hover: rgb(0x1f1f27),
-            border: rgb(0x26262e),
-            text: rgb(0xf4f4f5),
-            text_muted: rgb(0x8b8b96),
+            bg: rgb(0x0a0a0b),
+            surface: rgb(0x141417),
+            sidebar: rgb(0x0e0e10),
+            surface_hover: rgb(0x1c1c1f),
+            border: rgb(0x2a2a30),
+            text: rgb(0xfafafa),
+            text_muted: rgb(0xa1a1aa),
             primary: rgb(0x2563eb),
             primary_hover: rgb(0x1d4ed8),
             primary_active: rgb(0x1e40af),
             on_primary: rgb(0xffffff),
-            selection_soft: rgb(0x172554),
+            selection_soft: rgb(0x1c2b45),
             selection_text: rgb(0xbfdbfe),
             focus_ring: rgb(0x60a5fa),
             error: rgb(0xf87171),

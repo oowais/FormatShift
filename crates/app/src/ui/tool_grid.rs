@@ -319,7 +319,7 @@ impl AppView {
             .w_full()
             .px_3()
             .py_2()
-            .rounded_md()
+            .rounded_lg()
             .bg(t.surface)
             .border_1()
             .border_color(if open { t.focus_ring } else { t.border })
@@ -347,7 +347,13 @@ impl AppView {
                     .text_color(if display_muted { t.text_muted } else { t.text })
                     .child(display),
             )
-            .child(div().text_xs().text_color(t.text_muted).child("▾"));
+            .child(
+                gpui::svg()
+                    .path("icons/chevron-down.svg")
+                    .size(px(14.))
+                    .text_color(t.text_muted)
+                    .flex_shrink_0(),
+            );
 
         let mut col = div().flex().flex_col().w(px(280.)).child(field);
         if open {
@@ -389,6 +395,7 @@ impl AppView {
                         .when(i != highlight, |d| {
                             d.text_color(t.text).hover(|s| s.bg(t.surface_hover))
                         })
+                        .child(div().child(label.clone()))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.picker_select(side, &label, tool_id);
                             window.focus(&option_handle, cx);

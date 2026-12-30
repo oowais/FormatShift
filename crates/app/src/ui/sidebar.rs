@@ -19,8 +19,8 @@ use gpui::{
 pub(crate) struct NavEntry {
     pub id: String,
     pub label: String,
-    /// Short mark shown in the collapsed rail.
-    pub short: &'static str,
+    /// Icon asset path (Kit bundle `icons/…` or ours `formatshift/icons/…`).
+    pub icon: &'static str,
     pub kind: NavKind,
     pub count: Option<usize>,
 }
@@ -38,6 +38,15 @@ pub(crate) struct NavGroup {
     pub entries: Vec<NavEntry>,
 }
 
+/// Render an SVG icon from the app asset source at a fixed size and color.
+fn icon(path: &str, size: f32, color: gpui::Rgba) -> impl IntoElement {
+    gpui::svg()
+        .path(path)
+        .size(px(size))
+        .text_color(color)
+        .flex_shrink_0()
+}
+
 impl AppView {
     /// Grouped nav model, shared by rendering and keyboard handling so
     /// both always agree on order and count.
@@ -47,28 +56,28 @@ impl AppView {
         let mut convert = vec![NavEntry {
             id: "nav-all".into(),
             label: "All tools".into(),
-            short: "All",
+            icon: "icons/layout-dashboard.svg",
             kind: NavKind::Category(None),
             count: Some(self.model.total_tool_count()),
         }];
-        for (category, short) in [
-            (Category::Video, "Vid"),
-            (Category::Audio, "Aud"),
-            (Category::Image, "Img"),
-            (Category::Documents, "Doc"),
+        for (category, icon, slug) in [
+            (Category::Video, "formatshift/icons/video.svg", "video"),
+            (Category::Audio, "icons/mic.svg", "audio"),
+            (Category::Image, "formatshift/icons/image.svg", "image"),
+            (Category::Documents, "icons/file-text.svg", "documents"),
         ] {
             convert.push(NavEntry {
-                id: format!("nav-{short}"),
+                id: format!("nav-{slug}"),
                 label: category.label().into(),
-                short,
+                icon,
                 kind: NavKind::Category(Some(category)),
                 count: count_of(category),
             });
         }
-        let tool_entry = |id: &'static str, label: &'static str, short: &'static str| NavEntry {
+        let tool_entry = |id: &'static str, label: &'static str, icon: &'static str| NavEntry {
             id: format!("nav-{id}"),
             label: label.into(),
-            short,
+            icon,
             kind: NavKind::Tool(id),
             count: None,
         };
@@ -80,16 +89,16 @@ impl AppView {
             NavGroup {
                 label: "Editors",
                 entries: vec![
-                    tool_entry("video-editor", "Video editor", "VE"),
-                    tool_entry("audio-cropper", "Audio cropper", "AC"),
-                    tool_entry("image-resizer", "Image resizer", "IR"),
+                    tool_entry("video-editor", "Video editor", "formatshift/icons/video.svg"),
+                    tool_entry("audio-cropper", "Audio cropper", "formatshift/icons/scissors.svg"),
+                    tool_entry("image-resizer", "Image resizer", "icons/maximize.svg"),
                 ],
             },
             NavGroup {
                 label: "Utilities",
                 entries: vec![
-                    tool_entry("privacy-cleaner", "Privacy cleaner", "PC"),
-                    tool_entry("video-to-frames", "Video to frames", "VF"),
+                    tool_entry("privacy-cleaner", "Privacy cleaner", "icons/eye-off.svg"),
+                    tool_entry("video-to-frames", "Video to frames", "icons/frame.svg"),
                 ],
             },
         ]
@@ -311,17 +320,11 @@ impl AppView {
                 None => entry.label.clone(),
             };
             row.child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if active {
-                        t.selection_text
-                    } else {
-                        t.text_muted
-                    })
-                    .child(entry.short),
+                div().w_full().flex().justify_center().child(icon(
+                    entry.icon,
+                    20.,
+                    if active { t.selection_text } else { t.text_muted },
+                )),
             )
             .tooltip(tooltip(text, t))
         } else {
@@ -332,6 +335,11 @@ impl AppView {
                     .rounded_full()
                     .bg(if active { t.primary } else { rgba(0x00000000) }),
             )
+            .child(icon(
+                entry.icon,
+                16.,
+                if active { t.selection_text } else { t.text_muted },
+            ))
             .child(
                 div()
                     .flex_1()
@@ -363,7 +371,10 @@ impl AppView {
         t: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mark = div().size(px(28.)).rounded_md().bg(t.primary);
+        let mark = gpui::svg()
+            .path("formatshift/icons/mark.svg")
+            .size(px(28.))
+            .flex_shrink_0();
         // Label describes the action the button performs.
         let action_text = if collapsed {
             "Expand (Ctrl+B)"
@@ -379,7 +390,16 @@ impl AppView {
             .text_xs()
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
-            .child(if collapsed { ">>" } else { "<<" })
+            .child(
+                gpui::svg()
+                    .path(if collapsed {
+                        "icons/panel-left-open.svg"
+                    } else {
+                        "icons/panel-left-close.svg"
+                    })
+                    .size(px(16.))
+                    .text_color(t.text_muted),
+            )
             .tooltip(tooltip(action_text.to_string(), t))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.sidebar_collapsed = !this.sidebar_collapsed;
@@ -428,10 +448,11 @@ impl AppView {
         };
         // Icon buttons (maintainer feedback): compact glyphs with
         // tooltips instead of full-width rows — the footer stays one
-        // short row in both sidebar modes.
-        let theme_glyph = match self.theme_mode {
-            ThemeMode::Dark => "☾",
-            ThemeMode::Light => "☀",
+        // short row in both sidebar modes. Lucide moon/sun/settings
+        // icons replace the earlier unicode glyphs.
+        let theme_icon = match self.theme_mode {
+            ThemeMode::Dark => "icons/moon.svg",
+            ThemeMode::Light => "icons/sun.svg",
         };
         let theme_button = div()
             .id("theme-toggle")
@@ -441,10 +462,9 @@ impl AppView {
             .justify_center()
             .rounded_md()
             .cursor_pointer()
-            .text_base()
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
-            .child(theme_glyph)
+            .child(icon(theme_icon, 18., t.text_muted))
             .tooltip(tooltip(
                 format!("Theme: {mode_label} (click to toggle)"),
                 t,
@@ -464,10 +484,9 @@ impl AppView {
             .items_center()
             .justify_center()
             .rounded_md()
-            .text_base()
             .text_color(t.text_muted)
             .opacity(0.5)
-            .child("⚙")
+            .child(icon("icons/settings.svg", 18., t.text_muted))
             .tooltip(tooltip(
                 "Settings — planned, not implemented yet".to_string(),
                 t,

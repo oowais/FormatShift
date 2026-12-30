@@ -101,7 +101,7 @@ fn main() {
     // Issue #20 item 10: host the app in GPUI Kit's Root. Same gpui
     // 0.3.0 runtime throughout — only the entry point changes.
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(ui::assets::AppAssets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);

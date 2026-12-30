@@ -91,3 +91,15 @@ produces a smooth, plausible 2x image (test `upscale_output_is_plausible_not_noi
 - Status: spike only (issue #20 step 7). The migration steps decide
   whether it stays; if rejected, this entry and the dependency are
   removed together.
+
+## Lucide icons (sidebar / picker iconography)
+
+- Lucide — https://lucide.dev — ISC License, Copyright (c) 2026 Lucide
+  Icons and Contributors.
+- GPUI Kit bundles a default Lucide subset via `gpui-kit-assets`
+  (its crate ships LICENSE-LUCIDE); those icons resolve as
+  `icons/<name>.svg` through the app's asset source.
+- FormatShift additionally vendors three Lucide SVGs (video, image,
+  scissors) in `assets/icons/` with `assets/icons/LICENSE-lucide.txt`,
+  served as `formatshift/icons/<name>.svg` by the composed asset source
+  in `crates/app/src/ui/assets.rs`.

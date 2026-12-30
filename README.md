@@ -1,0 +1,40 @@
+# FormatShift
+
+Free, open-source, **offline** desktop file converter for Windows and Linux.
+Convert audio, video, images and documents, edit media, strip metadata, extract
+frames, and upscale images with AI — everything runs locally, nothing is
+uploaded, and originals are never modified.
+
+> Status: early development. The tool registry (53 tools) is implemented;
+> the conversion engine and desktop UI are being built phase by phase.
+
+## Build
+
+Requires a stable Rust toolchain (`rustup`). On Windows, the MSVC target.
+
+```powershell
+cargo build --workspace
+cargo test --workspace
+```
+
+Print the full tool tree (debug binary):
+
+```powershell
+cargo run -p formatshift-app
+```
+
+## Repository layout
+
+```
+crates/core   # all conversion logic, no UI imports
+crates/app    # desktop app (depends on core)
+binaries/     # FFmpeg + realesrgan, fetched by script, never committed
+docs/
+samples/      # generated test samples (not committed)
+```
+
+## License
+
+MIT for FormatShift's own code — see [LICENSE](LICENSE).
+Bundled third-party binaries and crates have their own licenses — see
+[THIRD-PARTY.md](THIRD-PARTY.md).

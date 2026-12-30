@@ -26,6 +26,20 @@ jobs:
         with:
           fetch-depth: 0 # changelog generation needs tag history
 
+      # Same tag/version gate as release-windows.yml: fail fast before
+      # building if the tag does not match the workspace version.
+      - name: Verify tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "Tag '$GITHUB_REF_NAME' does not match workspace version '$version' in Cargo.toml. Bump the version, commit, then create the tag again." >&2
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME matches workspace version $version"
+
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 

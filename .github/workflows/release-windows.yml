@@ -17,6 +17,21 @@ jobs:
         with:
           fetch-depth: 0 # full history for the changelog generator
 
+      # A tag push cuts a release: the tag must match the workspace
+      # version or artifacts would be named after a different version
+      # than the release they publish to. Fail fast, before building.
+      - name: Verify tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
+          $tag = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($tag -ne $version) {
+            throw "Tag '$env:GITHUB_REF_NAME' does not match workspace version '$version' in Cargo.toml. Bump the version, commit, then create the tag again."
+          }
+          echo "Tag $env:GITHUB_REF_NAME matches workspace version $version"
+
       - name: Rust stable
         run: rustup update stable && rustup default stable
 

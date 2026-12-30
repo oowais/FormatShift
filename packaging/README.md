@@ -6,7 +6,9 @@
   workspace `version` in `Cargo.toml`) triggers both release workflows,
   which build and attach their files as assets on that tag's release:
   Windows Setup.exe + portable ZIP (+ SHA256 sidecars) and the Linux
-  AppImage (+ SHA256). To cut a release: bump `version`, commit, then
+  AppImage (+ SHA256). Both workflows verify the tag matches the
+  workspace version first and fail fast with a readable error on
+  mismatch. To cut a release: bump `version`, commit, then
   `git tag v<version> && git push origin v<version>`.
 - **Manual dispatch** (`workflow_dispatch`, Actions tab) builds and
   uploads run *artifacts* only — those live on the run page and expire;

@@ -23,6 +23,30 @@ use gpui::{
     prelude::*, px, size,
 };
 
+/// State of one convert-picker combobox (maintainer request: cascading
+/// from→to dropdowns above the tool grid). UI-only state (issue #20
+/// item 3); the text field is keystroke-driven (key_char), so no text
+/// editing beyond append/backspace — format names are short ASCII.
+pub(crate) struct ComboboxState {
+    pub query: String,
+    pub open: bool,
+    pub highlight: usize,
+    pub selected: Option<String>,
+    pub handle: FocusHandle,
+}
+
+impl ComboboxState {
+    fn new(handle: FocusHandle) -> Self {
+        Self {
+            query: String::new(),
+            open: false,
+            highlight: 0,
+            selected: None,
+            handle,
+        }
+    }
+}
+
 struct AppView {
     model: AppModel,
     /// UI-only palette state (issue #20 item 3); persistence lands with
@@ -37,6 +61,9 @@ struct AppView {
     /// UI-only panel state (issue #20 items 3/6): inspector width in px,
     /// drag-resized within 320–480 (default 400).
     inspector_width: f32,
+    /// Convert picker comboboxes (from = input format, to = output).
+    picker_from: ComboboxState,
+    picker_to: ComboboxState,
 }
 
 impl Render for AppView {
@@ -105,6 +132,8 @@ fn main() {
                             nav_focus_visible: false,
                             nav_focus_handle: cx.focus_handle(),
                             inspector_width: prefs.inspector_width,
+                            picker_from: ComboboxState::new(cx.focus_handle()),
+                            picker_to: ComboboxState::new(cx.focus_handle()),
                         }
                     })
                 },

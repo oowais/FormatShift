@@ -16,6 +16,7 @@ step or issue that delivers it).
 | `ChooseFiles` | drop zone click or drag-and-drop | planned — file-picking wiring iteration |
 | `ChangeOutput` | output folder row in the inspector | planned — file-picking wiring iteration |
 | `StartConversion` | Convert button (inspector sticky footer) | planned — job-submission wiring iteration |
+| `PickFrom` / `PickTo` | convert picker comboboxes above the grid: left = input format (type-ahead), right = outputs valid for the left selection; selecting a pair selects the tool and opens the inspector | implemented |
 | `CancelConversion` | job queue cancel button | planned — job queue view |
 
 ## Keyboard
@@ -29,6 +30,8 @@ step or issue that delivers it).
 | Tab | focus traversal (the sidebar nav container is a tab stop) | implemented |
 | Ctrl+K | open search / command palette | planned — item 12 |
 | Escape | close palette, inspector, or dialog | planned |
+| typing in a picker field | filters its option list (opens it); Backspace edits | implemented |
+| Up / Down / Enter / Escape in a picker field | move highlight / select option / close list | implemented |
 
 Unhandled keys in the sidebar propagate, so they still reach other
 controls.

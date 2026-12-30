@@ -550,6 +550,41 @@ fn render_ui_prefs(prefs: &UiPrefs) -> String {
     )
 }
 
+// -- Converter picker data (maintainer request: from→to dropdowns) ----------
+
+/// A tool counts as a format converter when it sits in one of the four
+/// converter categories (Video/Audio/Image/Documents) — not Editors/Utils.
+fn is_converter(category: Category) -> bool {
+    !matches!(category, Category::Editors | Category::Utils)
+}
+
+/// Distinct input formats across the 48 format converters, sorted.
+/// Drives the left (from) dropdown of the convert picker.
+pub fn converter_input_formats() -> Vec<&'static str> {
+    let mut formats: Vec<&'static str> = tools()
+        .iter()
+        .filter(|t| is_converter(t.category))
+        .flat_map(|t| t.input_formats.iter().copied())
+        .collect();
+    formats.sort_unstable();
+    formats.dedup();
+    formats
+}
+
+/// Output formats valid for a given input format, as (output, tool_id)
+/// pairs sorted by output — drives the right (to) dropdown, which
+/// depends on the left selection.
+pub fn converter_outputs(input: &str) -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = tools()
+        .iter()
+        .filter(|t| is_converter(t.category) && t.input_formats.contains(&input))
+        .map(|t| (t.output_format, t.id))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Lenient parser for the TOML-shaped prefs file: unknown keys and
 /// lines with invalid values are ignored; a file with no valid lines
 /// yields None (callers fall back to defaults).
@@ -731,6 +766,60 @@ mod tests {
         std::fs::write(&path, "!!!\n???\n").unwrap();
         assert_eq!(load_ui_prefs_from(&path), UiPrefs::default());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn converter_inputs_are_sorted_distinct_and_cover_converters() {
+        let inputs = converter_input_formats();
+        assert!(inputs.contains(&"mp4"));
+        assert!(inputs.contains(&"png"));
+        assert!(inputs.contains(&"pdf"));
+        assert!(inputs.contains(&"heic"));
+        // Sorted and distinct.
+        let mut sorted = inputs.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(inputs, sorted);
+        // Editors/utils-only formats must not appear: every input must
+        // belong to at least one converter-category tool.
+        for input in &inputs {
+            assert!(
+                tools().iter().any(|t| is_converter(t.category)
+                    && t.input_formats.contains(input)),
+                "input {input} has no converter"
+            );
+        }
+    }
+
+    #[test]
+    fn converter_outputs_depend_on_input() {
+        let mp4 = converter_outputs("mp4");
+        let ids: Vec<&str> = mp4.iter().map(|(_, id)| *id).collect();
+        assert!(ids.contains(&"mp4-to-gif"));
+        assert!(ids.contains(&"mp4-to-mp3"));
+        assert!(ids.contains(&"mp4-to-wav"));
+        // flac output only exists from wav input, not mp4.
+        assert!(!mp4.iter().any(|(out, _)| *out == "flac"));
+
+        let png = converter_outputs("png");
+        let png_ids: Vec<&str> = png.iter().map(|(_, id)| *id).collect();
+        assert!(png_ids.contains(&"png-to-jpg"));
+        assert!(png_ids.contains(&"png-to-webp"));
+        assert!(png_ids.contains(&"png-to-ico"));
+        assert!(png_ids.contains(&"png-to-pdf"));
+
+        // Every returned pair must be a real converter accepting input.
+        for (input, outputs) in [("mp4", mp4), ("png", png)] {
+            for (output, tool_id) in outputs {
+                let tool = find_tool(tool_id).expect("tool id from registry");
+                assert!(is_converter(tool.category));
+                assert!(tool.input_formats.contains(&input));
+                assert_eq!(tool.output_format, output);
+            }
+        }
+
+        // Unknown input yields no outputs.
+        assert!(converter_outputs("xyz").is_empty());
     }
 
     #[test]

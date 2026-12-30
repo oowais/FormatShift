@@ -4,6 +4,8 @@ description = "FormatShift desktop app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# gpui 0.3.0 (via gpui-macros) needs std APIs stabilized after 1.99.
+rust-version = "1.101"
 
 [[bin]]
 name = "formatshift"
@@ -11,3 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 formatshift-core = { path = "../core" }
+formatshift-appmodel = { path = "../appmodel" }
+# Phase 6 UI: GPUI, exact-pinned per maintainer instruction. Pre-1.0:
+# upgrade deliberately, never floating.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"

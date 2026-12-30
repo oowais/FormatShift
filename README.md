@@ -14,16 +14,36 @@ uploaded, and originals are never modified.
 ## Build
 
 Requires a stable Rust toolchain (`rustup`). On Windows, the MSVC target.
+The desktop app crate (`formatshift-app`, GPUI view layer) requires
+**Rust 1.101+**; core and appmodel build on older stable.
 
 ```powershell
 cargo build --workspace
 cargo test --workspace
 ```
 
-Print the full tool tree (debug binary):
+Run the desktop app (Phase 6 GPUI spike — three-pane layout generated
+from the registry):
 
 ```powershell
 cargo run -p formatshift-app
+```
+
+Linux system packages for building the GPUI view layer (CI installs
+these automatically; see `.github/workflows/ci.yml`):
+
+```sh
+sudo apt-get install pkg-config libfontconfig1-dev libxkbcommon-dev \
+  libxkbcommon-x11-dev libwayland-dev wayland-protocols libx11-dev \
+  libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+  libxcb-xfixes0-dev libgbm-dev libasound2-dev libpulse-dev libudev-dev \
+  libvulkan-dev
+```
+
+Print the full tool tree (console stub, pre-Phase-6 behavior):
+
+```powershell
+cargo run -p formatshift-app -- --tools
 ```
 
 ## Repository layout

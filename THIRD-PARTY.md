@@ -51,3 +51,13 @@ The fetch scripts verify these hashes on every download, so a compromised
 or changed mirror cannot silently substitute different weights. The weights
 were additionally validated functionally: upscaling a known gradient
 produces a smooth, plausible 2x image (test `upscale_output_is_plausible_not_noise`).
+
+## GPUI / gpui_platform (desktop view layer, phase 6)
+
+- `gpui` and `gpui_platform` 0.3.0 (exact-pinned), Apache-2.0,
+  Copyright Zed Industries, Inc. — https://github.com/zed-industries/gpui
+- Used only by `crates/app` (the replaceable view layer); `crates/core`
+  and `crates/appmodel` remain UI-framework-free (guarded in CI).
+- GPUI's transitive dependencies carry their own licenses (wgpu,
+  accesskit, font-kit, etc.); see `cargo license`/dependency tree at
+  release time. GPUI requires Rust 1.101+.

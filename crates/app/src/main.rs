@@ -1,14 +1,72 @@
-//! FormatShift app entry point.
+//! FormatShift desktop app — Phase 6 GPUI view layer (spike).
 //!
-//! Phase 1–5: console stub that prints the tool tree generated from the
-//! registry plus the FFmpeg discovery status. Phase 6 replaces this with
-//! the desktop UI.
+//! The view renders `formatshift_appmodel::AppModel` (the swappable-UI
+//! seam, see docs/architecture.md): all state lives in the model, this
+//! crate only draws it and forwards intent. Replacing GPUI means
+//! replacing `ui/`, nothing else.
+//!
+//! Spike scope: three-pane layout (sidebar / tool grid / detail panel)
+//! generated from the registry via the model, with working category
+//! filtering and tool selection. Search text input, file picking and
+//! job submission wiring are the next iterations.
 
-use formatshift_core::engine::Engine;
-use formatshift_core::registry::{count_by_category, tools, tools_by_category};
-use formatshift_core::types::Category;
+mod ui;
+
+use formatshift_appmodel::AppModel;
+use gpui::{
+    App, Bounds, Context, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
+};
+
+struct AppView {
+    model: AppModel,
+}
+
+impl Render for AppView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .size_full()
+            .bg(ui::theme::bg())
+            .text_color(ui::theme::text())
+            .child(self.render_sidebar(cx))
+            .child(self.render_center(cx))
+            .child(self.render_detail(cx))
+    }
+}
 
 fn main() {
+    // Phase 1 acceptance criterion stays available: print the full tool
+    // tree generated from the registry.
+    if std::env::args().any(|a| a == "--tools") {
+        print_tool_tree();
+        return;
+    }
+
+    gpui_platform::application().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("FormatShift".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| AppView { model: AppModel::new() }),
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+/// Print the full tool tree generated from the registry (phase 1 debug
+/// binary behavior, kept behind `--tools`).
+fn print_tool_tree() {
+    use formatshift_core::registry::{count_by_category, tools, tools_by_category};
+    use formatshift_core::types::Category;
+
     let all = tools();
     println!("FormatShift — tool registry ({} tools)\n", all.len());
     for category in Category::ALL {
@@ -22,16 +80,4 @@ fn main() {
         }
         println!();
     }
-
-    let (engine, _events) = Engine::new(1);
-    match engine.ffmpeg() {
-        Some(bin) => {
-            println!("FFmpeg: {}", bin.ffmpeg.display());
-            println!("ffprobe: {}", bin.ffprobe.display());
-        }
-        None => println!("FFmpeg: not found (run binaries/fetch_binaries.sh)"),
-    }
-    engine.shutdown();
-
-    debug_assert_eq!(all.len(), 53);
 }

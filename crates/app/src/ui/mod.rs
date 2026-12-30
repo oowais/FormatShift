@@ -1,0 +1,8 @@
+//! GPUI view layer. Every module here only draws `AppModel` state and
+//! forwards user intent into it — the model (crates/appmodel) is the
+//! swappable-UI seam, so replacing GPUI means replacing this directory.
+
+pub mod theme;
+mod detail_panel;
+mod sidebar;
+mod tool_grid;

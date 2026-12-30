@@ -62,6 +62,17 @@ jobs:
         if: runner.os == 'macOS'
         run: sh binaries/fetch_binaries.sh
 
+      # GPUI (phase 6 view layer) needs Linux system dev packages.
+      - name: Install GPUI Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libgbm-dev libasound2-dev libpulse-dev libudev-dev libvulkan-dev
+
       - name: Build
         run: cargo build --workspace
 

@@ -13,6 +13,7 @@ impl AppView {
         };
         let selected = self.model.selected_tool().map(|t| t.id);
         let tools = self.model.visible_tools();
+        let t = theme::tokens(self.theme_mode);
 
         let mut grid = div().flex().flex_wrap().gap_3();
         for tool in tools {
@@ -28,14 +29,10 @@ impl AppView {
                     .rounded_lg()
                     .border_1()
                     .cursor_pointer()
-                    .border_color(if is_selected {
-                        theme::accent()
-                    } else {
-                        theme::border()
-                    })
-                    .when(is_selected, |d| d.bg(theme::accent()))
+                    .border_color(if is_selected { t.primary } else { t.border })
+                    .when(is_selected, |d| d.bg(t.primary))
                     .when(!is_selected, |d| {
-                        d.bg(theme::surface()).hover(|s| s.bg(theme::surface_hover()))
+                        d.bg(t.surface).hover(|s| s.bg(t.surface_hover))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.select_tool(Some(tool.id));
@@ -50,9 +47,9 @@ impl AppView {
                         div()
                             .text_sm()
                             .text_color(if is_selected {
-                                theme::text()
+                                t.on_primary
                             } else {
-                                theme::text_muted()
+                                t.text_muted
                             })
                             .child(tool.description),
                     ),
@@ -91,6 +88,7 @@ impl AppView {
     fn render_search_box(&self) -> impl IntoElement {
         // Text-input wiring (focus, Ctrl+K, keystrokes) is the next
         // iteration; the box already reflects model state.
+        let t = theme::tokens(self.theme_mode);
         let text = if self.model.search().is_empty() {
             "Search, like \"mov to mp4\"   (Ctrl K)".to_string()
         } else {
@@ -101,11 +99,11 @@ impl AppView {
             .px_3()
             .py_2()
             .rounded_md()
-            .bg(theme::surface())
+            .bg(t.surface)
             .border_1()
-            .border_color(theme::border())
+            .border_color(t.border)
             .text_sm()
-            .text_color(theme::text_muted())
+            .text_color(t.text_muted)
             .child(text)
     }
 }

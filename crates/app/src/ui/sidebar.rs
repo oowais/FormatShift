@@ -11,15 +11,16 @@ impl AppView {
         let counts = self.model.category_counts();
         let total = self.model.total_tool_count();
         let current = self.model.category();
+        let t = theme::tokens(self.theme_mode);
 
         let mut col = div()
             .flex()
             .flex_col()
             .w(px(240.))
             .h_full()
-            .bg(theme::surface())
+            .bg(t.sidebar)
             .border_r_1()
-            .border_color(theme::border())
+            .border_color(t.border)
             .p_3()
             .gap_1()
             .child(
@@ -29,7 +30,7 @@ impl AppView {
                     .gap_2()
                     .px_2()
                     .py_3()
-                    .child(div().size(px(28.)).rounded_md().bg(theme::accent()))
+                    .child(div().size(px(28.)).rounded_md().bg(t.primary))
                     .child(
                         div()
                             .text_lg()
@@ -55,20 +56,21 @@ impl AppView {
     /// Bottom status card: runtime availability + one-click download
     /// (issue #17). Sits below the nav via `mt_auto`.
     fn runtime_card(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme::tokens(self.theme_mode);
         div()
             .mt_auto()
             .flex()
             .flex_col()
             .gap_2()
             .rounded_md()
-            .bg(theme::bg())
+            .bg(t.bg)
             .border_1()
-            .border_color(theme::border())
+            .border_color(t.border)
             .p_3()
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme::text_muted())
+                    .text_color(t.text_muted)
                     .child("Runtimes"),
             )
             .child(self.runtime_row(RuntimeKind::Ffmpeg, "FFmpeg", cx))
@@ -82,6 +84,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let status = self.model.runtime_status(kind);
+        let t = theme::tokens(self.theme_mode);
         let status_text = match status {
             RuntimeStatus::Ready => "Installed".to_string(),
             RuntimeStatus::Missing => "Not installed".to_string(),
@@ -92,9 +95,9 @@ impl AppView {
             RuntimeStatus::Failed => "Download failed".to_string(),
         };
         let status_color = match status {
-            RuntimeStatus::Ready => theme::ok(),
-            RuntimeStatus::Failed => theme::error(),
-            _ => theme::text_muted(),
+            RuntimeStatus::Ready => t.ok,
+            RuntimeStatus::Failed => t.error,
+            _ => t.text_muted,
         };
         let button_label = match status {
             RuntimeStatus::Failed => Some("Retry"),
@@ -125,8 +128,8 @@ impl AppView {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(theme::accent())
-                        .text_color(theme::text())
+                        .bg(t.primary)
+                        .text_color(t.on_primary)
                         .text_xs()
                         .cursor_pointer()
                         .child(text)
@@ -148,6 +151,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = id.to_string();
+        let t = theme::tokens(self.theme_mode);
         div()
             .id(id)
             .flex()
@@ -158,10 +162,10 @@ impl AppView {
             .py_2()
             .rounded_md()
             .cursor_pointer()
-            .when(active, |d| d.bg(theme::accent()).text_color(theme::text()))
+            .when(active, |d| d.bg(t.primary).text_color(t.on_primary))
             .when(!active, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::surface_hover()).text_color(theme::text()))
+                d.text_color(t.text_muted)
+                    .hover(|s| s.bg(t.surface_hover).text_color(t.text))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.set_category(category);

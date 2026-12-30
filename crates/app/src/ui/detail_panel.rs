@@ -10,21 +10,22 @@ impl AppView {
     pub(crate) fn render_detail(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.model.selected_tool();
         let options = tool.map(|t| self.model.options_for(t));
+        let t = theme::tokens(self.theme_mode);
 
         div()
             .flex()
             .flex_col()
             .w(px(380.))
             .h_full()
-            .bg(theme::surface())
+            .bg(t.surface)
             .border_l_1()
-            .border_color(theme::border())
+            .border_color(t.border)
             .p_5()
             .gap_4()
             .when(tool.is_none(), |d| {
                 d.child(
                     div()
-                        .text_color(theme::text_muted())
+                        .text_color(t.text_muted)
                         .child("Select a tool to see its options."),
                 )
             })
@@ -39,13 +40,13 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_muted())
+                            .text_color(t.text_muted)
                             .child(tool.description),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_muted())
+                            .text_color(t.text_muted)
                             .child(format!(
                                 "{} → .{}",
                                 tool.input_formats.join(", "),
@@ -70,7 +71,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .text_sm()
-                                        .text_color(theme::text_muted())
+                                        .text_color(t.text_muted)
                                         .child(value),
                                 ),
                         );
@@ -84,8 +85,8 @@ impl AppView {
                         .py_3()
                         .mt_4()
                         .rounded_md()
-                        .bg(theme::accent())
-                        .text_color(theme::text())
+                        .bg(t.primary)
+                        .text_color(t.on_primary)
                         .text_center()
                         .font_weight(FontWeight::BOLD)
                         // File picking + job submission wiring lands in the

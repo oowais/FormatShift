@@ -8,8 +8,9 @@
 
 use crate::AppView;
 use crate::ui::theme;
+use crate::ui::theme::ThemeTokens;
 use formatshift_appmodel::{DialogPhase, RuntimeKind};
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px, rgba};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use std::time::Duration;
 
 impl AppView {
@@ -21,6 +22,7 @@ impl AppView {
     ) -> Option<impl IntoElement> {
         let kind = self.model.runtime_dialog()?;
         let phase = self.model.dialog_phase()?;
+        let t = theme::tokens(self.theme_mode);
 
         let title = match kind {
             RuntimeKind::Ffmpeg => "FFmpeg runtime",
@@ -30,9 +32,9 @@ impl AppView {
         let mut card = div()
             .w(px(440.))
             .rounded_lg()
-            .bg(theme::surface())
+            .bg(t.surface)
             .border_1()
-            .border_color(theme::border())
+            .border_color(t.border)
             .p_6()
             .flex()
             .flex_col()
@@ -50,7 +52,7 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_muted())
+                            .text_color(t.text_muted)
                             .child(confirm_body(kind)),
                     )
                     .child(
@@ -60,6 +62,7 @@ impl AppView {
                             .gap_2()
                             .child(dialog_button(
                                 cx,
+                                t,
                                 "runtime-cancel",
                                 "Cancel",
                                 false,
@@ -67,6 +70,7 @@ impl AppView {
                             ))
                             .child(dialog_button(
                                 cx,
+                                t,
                                 "runtime-confirm",
                                 "Download",
                                 true,
@@ -84,7 +88,7 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::text_muted())
+                            .text_color(t.text_muted)
                             .child(format!("Downloading {title}… {pct}%")),
                     )
                     .child(
@@ -93,19 +97,19 @@ impl AppView {
                             .h(px(8.))
                             .rounded_md()
                             .overflow_hidden()
-                            .bg(theme::border())
+                            .bg(t.border)
                             .child(
                                 div()
                                     .h_full()
                                     .w(px(392.0 * progress))
                                     .rounded_md()
-                                    .bg(theme::accent()),
+                                    .bg(t.primary),
                             ),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme::text_muted())
+                            .text_color(t.text_muted)
                             .child("Verified against a pinned SHA-256 checksum. Cancel discards the partial download."),
                     )
                     .child(
@@ -114,6 +118,7 @@ impl AppView {
                             .justify_end()
                             .child(dialog_button(
                                 cx,
+                                t,
                                 "runtime-cancel-download",
                                 "Cancel",
                                 false,
@@ -131,7 +136,7 @@ impl AppView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(theme::error())
+                            .text_color(t.error)
                             .child(message),
                     )
                     .child(
@@ -141,6 +146,7 @@ impl AppView {
                             .gap_2()
                             .child(dialog_button(
                                 cx,
+                                t,
                                 "runtime-error-close",
                                 "Close",
                                 false,
@@ -148,6 +154,7 @@ impl AppView {
                             ))
                             .child(dialog_button(
                                 cx,
+                                t,
                                 "runtime-error-retry",
                                 "Retry",
                                 true,
@@ -164,7 +171,7 @@ impl AppView {
             div()
                 .absolute()
                 .inset_0()
-                .bg(rgba(0x000000aa))
+                .bg(t.scrim)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -211,6 +218,7 @@ fn confirm_body(kind: RuntimeKind) -> &'static str {
 
 fn dialog_button(
     cx: &mut Context<AppView>,
+    t: ThemeTokens,
     id: &'static str,
     label: &'static str,
     primary: bool,
@@ -224,11 +232,11 @@ fn dialog_button(
         .cursor_pointer()
         .text_sm()
         .font_weight(FontWeight::BOLD)
-        .when(primary, |d| d.bg(theme::accent()).text_color(theme::text()))
+        .when(primary, |d| d.bg(t.primary).text_color(t.on_primary))
         .when(!primary, |d| {
             d.border_1()
-                .border_color(theme::border())
-                .text_color(theme::text_muted())
+                .border_color(t.border)
+                .text_color(t.text_muted)
         })
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {

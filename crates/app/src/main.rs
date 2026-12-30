@@ -24,15 +24,19 @@ use gpui::{
 
 struct AppView {
     model: AppModel,
+    /// UI-only palette state (issue #20 item 3); persistence lands with
+    /// the interaction-contracts step.
+    theme_mode: ui::theme::ThemeMode,
 }
 
 impl Render for AppView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme::tokens(self.theme_mode);
         div()
             .relative()
             .size_full()
-            .bg(ui::theme::bg())
-            .text_color(ui::theme::text())
+            .bg(t.bg)
+            .text_color(t.text)
             .child(
                 div()
                     .flex()
@@ -64,7 +68,12 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| AppView { model: AppModel::new() }),
+            |_, cx| {
+                cx.new(|_| AppView {
+                    model: AppModel::new(),
+                    theme_mode: ui::theme::ThemeMode::default(),
+                })
+            },
         )
         .detach_and_log_err(cx);
         cx.activate(true);

@@ -11,7 +11,7 @@ use crate::ui::tooltip::tooltip;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, div, prelude::*, px, rgba,
+    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, Window, div, prelude::*, px, rgba,
 };
 
 /// One navigable sidebar row.
@@ -131,7 +131,12 @@ impl AppView {
     /// Keyboard contract (issue #20 items 4/7): Up/Down/Home/End move the
     /// focus row, Enter/Space activate it, Ctrl+B toggles collapse.
     /// Unhandled keys propagate so they still reach other controls.
-    pub(crate) fn handle_nav_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(crate) fn handle_nav_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = event.keystroke.key.as_str();
         let ctrl = event.keystroke.modifiers.control;
         let len = self.nav_entries_flat().len();
@@ -140,8 +145,7 @@ impl AppView {
         }
         match (ctrl, key) {
             (true, "b") => {
-                self.sidebar_collapsed = !self.sidebar_collapsed;
-                self.persist_ui_prefs();
+                self.toggle_sidebar(window, cx);
             }
             (false, "up") => {
                 self.nav_focus = self.nav_focus.saturating_sub(1);
@@ -188,8 +192,8 @@ impl AppView {
         let mut nav = div()
             .id("sidebar-nav")
             .track_focus(&self.nav_focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                this.handle_nav_key(event, cx);
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_nav_key(event, window, cx);
             }))
             .flex()
             .flex_col()
@@ -217,14 +221,16 @@ impl AppView {
             }
         }
 
+        // Issue #20 item 11: the shell's ResizablePanelGroup owns the
+        // width; the sidebar fills its panel and clips during drags.
+        // Kit's resize handle paints the divider, so no inner border here.
         div()
             .flex()
             .flex_col()
-            .w(px(280.))
+            .w_full()
             .h_full()
+            .overflow_hidden()
             .bg(t.sidebar)
-            .border_r_1()
-            .border_color(t.border)
             .child(self.sidebar_header(false, t, cx))
             .child(nav)
             .child(self.runtime_status_row(false, t, cx))
@@ -238,8 +244,8 @@ impl AppView {
         let mut nav = div()
             .id("sidebar-nav")
             .track_focus(&self.nav_focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                this.handle_nav_key(event, cx);
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_nav_key(event, window, cx);
             }))
             .flex()
             .flex_col()
@@ -263,11 +269,10 @@ impl AppView {
             .flex()
             .flex_col()
             .items_center()
-            .w(px(72.))
+            .w_full()
             .h_full()
+            .overflow_hidden()
             .bg(t.sidebar)
-            .border_r_1()
-            .border_color(t.border)
             .child(self.sidebar_header(true, t, cx))
             .child(nav)
             .child(self.runtime_status_row(true, t, cx))
@@ -401,10 +406,8 @@ impl AppView {
                     .text_color(t.text_muted),
             )
             .tooltip(tooltip(action_text.to_string(), t))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.sidebar_collapsed = !this.sidebar_collapsed;
-                this.persist_ui_prefs();
-                cx.notify();
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_sidebar(window, cx);
             }));
 
         if collapsed {
@@ -474,6 +477,9 @@ impl AppView {
                     ThemeMode::Dark => ThemeMode::Light,
                     ThemeMode::Light => ThemeMode::Dark,
                 };
+                // Keep Kit's global theme in step so its components
+                // (resize handles, sidebar) follow the toggle.
+                theme::apply_kit_theme(this.theme_mode, cx);
                 this.persist_ui_prefs();
                 cx.notify();
             }));

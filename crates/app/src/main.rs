@@ -19,9 +19,10 @@ mod ui;
 
 use formatshift_appmodel::{AppModel, ThemePref};
 use gpui::{
-    App, Bounds, Context, FocusHandle, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, prelude::*, px, size,
 };
+use gpui_kit::component::resizable::ResizableState;
 
 /// State of one convert-picker combobox (maintainer request: cascading
 /// from→to dropdowns above the tool grid). UI-only state (issue #20
@@ -61,6 +62,11 @@ struct AppView {
     /// UI-only panel state (issue #20 items 3/6): inspector width in px,
     /// drag-resized within 320–480 (default 400).
     inspector_width: f32,
+    /// Shell split state (issue #20 item 11): Kit's ResizablePanelGroup
+    /// owns the panel widths; AppView observes it to re-render on drags.
+    shell_state: Entity<ResizableState>,
+    /// Last expanded sidebar width, for Ctrl+B snap-back after a drag.
+    sidebar_expanded_width: f32,
     /// Convert picker comboboxes (from = input format, to = output).
     picker_from: ComboboxState,
     picker_to: ComboboxState,
@@ -88,6 +94,43 @@ impl AppView {
         };
         let _ = formatshift_appmodel::save_ui_prefs(&prefs);
     }
+
+    /// Sidebar collapse toggle (issue #20 item 11): panel width and
+    /// content mode flip together — the width through Kit's
+    /// ResizableState, the mode through `sidebar_collapsed`.
+    fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        let target = if self.sidebar_collapsed {
+            72.
+        } else {
+            self.sidebar_expanded_width
+        };
+        self.shell_state.update(cx, |state, state_cx| {
+            state.resize_panel(0, px(target), window, state_cx);
+        });
+        self.persist_ui_prefs();
+        cx.notify();
+    }
+
+    /// Drag-end sync from the shell (issue #20 item 11). Kit fires
+    /// `on_resize` on mouse-up only, so prefs are written once per drag:
+    /// below 200px the sidebar switches to icon mode, and the inspector
+    /// width is remembered while it is visible.
+    fn on_shell_resized(&mut self, sizes: &[gpui::Pixels]) {
+        if let Some(w) = sizes.first() {
+            let w = f32::from(*w);
+            self.sidebar_collapsed = w < 200.;
+            if !self.sidebar_collapsed {
+                self.sidebar_expanded_width = w.clamp(200., 280.);
+            }
+        }
+        if self.model.selected_tool().is_some() {
+            if let Some(w) = sizes.get(2) {
+                self.inspector_width = f32::from(*w).clamp(320., 480.);
+            }
+        }
+        self.persist_ui_prefs();
+    }
 }
 
 fn main() {
@@ -104,6 +147,16 @@ fn main() {
         .with_assets(ui::assets::AppAssets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
+            // Issue #20 item 7: restore persisted UI prefs once, so the
+            // Kit theme (item 11) and the view agree on the palette.
+            let prefs = formatshift_appmodel::load_ui_prefs();
+            let theme_mode = match prefs.theme {
+                ThemePref::Dark => ui::theme::ThemeMode::Dark,
+                ThemePref::Light => ui::theme::ThemeMode::Light,
+            };
+            // Kit components paint from Kit's global theme, which
+            // defaults to light — map our palette onto it (item 11).
+            ui::theme::apply_kit_theme(theme_mode, cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             gpui_kit::open_window(
                 WindowOptions {
@@ -117,21 +170,23 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                |_, cx| {
+                move |_, cx| {
                     cx.new(|cx| {
-                        // Issue #20 item 7: restore persisted UI prefs.
-                        let prefs = formatshift_appmodel::load_ui_prefs();
+                        // Issue #20 item 11: panel widths live in Kit's
+                        // ResizableState; observing it re-renders the view
+                        // while a divider is dragged.
+                        let shell_state = cx.new(|_| ResizableState::default());
+                        cx.observe(&shell_state, |_, _, cx| cx.notify()).detach();
                         AppView {
                             model: AppModel::new(),
-                            theme_mode: match prefs.theme {
-                                ThemePref::Dark => ui::theme::ThemeMode::Dark,
-                                ThemePref::Light => ui::theme::ThemeMode::Light,
-                            },
+                            theme_mode,
                             sidebar_collapsed: prefs.sidebar_collapsed,
                             nav_focus: 0,
                             nav_focus_visible: false,
                             nav_focus_handle: cx.focus_handle(),
                             inspector_width: prefs.inspector_width,
+                            shell_state,
+                            sidebar_expanded_width: 280.,
                             picker_from: ComboboxState::new(cx.focus_handle()),
                             picker_to: ComboboxState::new(cx.focus_handle()),
                         }

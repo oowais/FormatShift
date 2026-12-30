@@ -106,6 +106,58 @@ pub fn tokens(mode: ThemeMode) -> ThemeTokens {
     }
 }
 
+/// Apply our semantic palette to GPUI Kit's global theme (issue #20
+/// items 11/13). Kit components — the resize handles now, the Sidebar
+/// and migrated controls next — paint from Kit's `ThemeColor`, whose
+/// default mode is light; on our dark UI that drew a white divider.
+/// Kit's docs require two steps: switching mode loads that mode's
+/// registered colors, so the overrides go in a second update. The
+/// mapping is curated (handles, sidebar, popovers, primary actions);
+/// item 13 completes it for every control.
+pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui::App) {
+    use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
+
+    let kit_mode = match mode {
+        ThemeMode::Dark => KitMode::Dark,
+        ThemeMode::Light => KitMode::Light,
+    };
+    Theme::change(kit_mode, None, cx);
+    let t = tokens(mode);
+    Theme::update(cx, |theme| {
+        let c = &mut theme.colors;
+        c.background = t.bg.into();
+        c.foreground = t.text.into();
+        c.border = t.border.into();
+        c.drag_border = t.focus_ring.into();
+        c.input = t.surface.into();
+        c.ring = t.focus_ring.into();
+        c.overlay = t.scrim.into();
+        c.link = t.focus_ring.into();
+        c.muted = t.surface_hover.into();
+        c.muted_foreground = t.text_muted.into();
+        c.accent = t.surface_hover.into();
+        c.accent_foreground = t.text.into();
+        c.secondary = t.surface_hover.into();
+        c.secondary_foreground = t.text.into();
+        c.secondary_hover = t.surface_hover.into();
+        c.secondary_active = t.border.into();
+        c.primary = t.primary.into();
+        c.primary_foreground = t.on_primary.into();
+        c.primary_hover = t.primary_hover.into();
+        c.primary_active = t.primary_active.into();
+        c.popover = t.surface.into();
+        c.popover_foreground = t.text.into();
+        c.selection = t.selection_soft.into();
+        c.sidebar = t.sidebar.into();
+        c.sidebar_foreground = t.text.into();
+        c.sidebar_border = t.border.into();
+        c.sidebar_accent = t.selection_soft.into();
+        c.sidebar_accent_foreground = t.selection_text.into();
+        c.sidebar_primary = t.primary.into();
+        c.sidebar_primary_foreground = t.on_primary.into();
+    });
+}
+
 // Design scales (issue #20 item 2). Consumed by the layout steps
 // (items 1/4/5/6); defined here so all layout work shares one scale.
 #[allow(dead_code)]

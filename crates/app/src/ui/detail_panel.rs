@@ -1,7 +1,9 @@
 //! Right inspector (issue #20 item 6): rendered only while a tool is
-//! selected (the shell guards visibility), 400px wide by default,
-//! drag-resizable within 320–480px via the left-edge handle, with a
-//! sticky footer holding the primary Convert button so it stays visible
+//! selected (the shell guards visibility), 400px wide by default and
+//! drag-resizable within 320–480px. Since issue #20 item 11 the width
+//! and the drag handle come from the shell's Kit ResizablePanelGroup,
+//! not from this view; the panel root fills the space it is given.
+//! A sticky footer holds the primary Convert button so it stays visible
 //! at any window height.
 //!
 //! Sections (header / options / footer) are in place; the input drop
@@ -10,43 +12,14 @@
 
 use crate::AppView;
 use crate::ui::theme;
-use crate::ui::tooltip::tooltip;
 use formatshift_core::types::OptionValue;
-use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, MouseMoveEvent, div, prelude::*, px,
-};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
 
 impl AppView {
-    pub(crate) fn render_detail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_detail(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.model.selected_tool();
         let options = tool.map(|t| self.model.options_for(t));
         let t = theme::tokens(self.theme_mode);
-        let width = self.inspector_width;
-
-        // Left-edge drag handle. GPUI 0.3 exposes no pointer-capture API
-        // to view code, so the handle follows the cursor: the width is
-        // driven by the mouse x, keeping the cursor over the handle
-        // during the drag. Very fast flicks can outrun re-render and
-        // stall the drag; moving back over the handle resumes it.
-        let handle = div()
-            .id("inspector-resize")
-            .w(px(10.))
-            .h_full()
-            .cursor_col_resize()
-            .hover(|s| s.bg(t.surface_hover))
-            .tooltip(tooltip("Drag to resize".to_string(), t))
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
-                if ev.pressed_button != Some(MouseButton::Left) {
-                    return;
-                }
-                let width = f32::from(window.viewport_size().width) - f32::from(ev.position.x);
-                this.inspector_width = width.clamp(320.0, 480.0);
-                cx.notify();
-            }))
-            // Drag end: persist the chosen width (issue #20 item 7).
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| {
-                this.persist_ui_prefs();
-            }));
 
         let content = div()
             .flex()
@@ -142,12 +115,9 @@ impl AppView {
 
         div()
             .flex()
-            .w(px(width))
+            .w_full()
             .h_full()
             .bg(t.surface)
-            .border_l_1()
-            .border_color(t.border)
-            .child(handle)
             .child(content)
     }
 }

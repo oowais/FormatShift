@@ -1,0 +1,72 @@
+name: Windows release
+
+# Builds an installable Windows release: an NSIS installer plus a portable
+# ZIP, each with a SHA256 sidecar. Run manually from the Actions tab, or
+# push a v* tag. The installer is currently UNSIGNED — Windows SmartScreen
+# will warn on first run (More info -> Run anyway); code signing is a
+# Phase 7 item (see packaging/README.md).
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  windows:
+    name: Windows installer (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Pinned binaries only: the fetch script verifies SHA256 before use.
+      - name: Fetch pinned FFmpeg + upscaler
+        shell: pwsh
+        run: ./binaries/fetch_binaries.ps1
+
+      - name: Build release binary
+        run: cargo build --release -p formatshift-app
+
+      - name: Install NSIS
+        run: choco install nsis -y
+
+      - name: Build installer + portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
+          $root = (Get-Location).Path
+          New-Item -ItemType Directory -Force packaging\out | Out-Null
+
+          makensis /DVERSION=$version /DROOT=$root packaging\nsis\formatshift.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+          # Portable ZIP: same layout as the installer, no admin needed.
+          # Documented as a manual-update build (see issue #12).
+          $stage = "packaging\out\portable-stage"
+          New-Item -ItemType Directory -Force "$stage\binaries\models" | Out-Null
+          Copy-Item target\release\formatshift.exe $stage\
+          Copy-Item binaries\ffmpeg.exe, binaries\ffprobe.exe, binaries\realesrgan-ncnn-vulkan.exe "$stage\binaries\"
+          Copy-Item binaries\vcomp140.dll "$stage\binaries\" -ErrorAction SilentlyContinue
+          Copy-Item binaries\models\* "$stage\binaries\models\"
+          Copy-Item LICENSE, THIRD-PARTY.md, README.md $stage\
+          Compress-Archive -Path "$stage\*" -DestinationPath "packaging\out\FormatShift-$version-portable-win-x86_64.zip" -Force
+          Remove-Item -Recurse -Force $stage
+
+      - name: SHA256 sidecars
+        shell: pwsh
+        run: |
+          Get-ChildItem packaging\out\ | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Out-File "packaging\out\$($_.Name).sha256" -Encoding ascii
+          }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FormatShift-Windows
+          path: packaging\out\*

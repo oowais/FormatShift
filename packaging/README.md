@@ -22,3 +22,21 @@ Status: the pipeline is complete and produces an artifact, but the
 packaged binary is currently the Phase 1–5 console stub. The AppImage
 automatically packages the real desktop app once Phase 6 lands; until
 then the artifact is a pipeline proof, not a end-user deliverable.
+
+## Windows installer + portable ZIP
+
+`.github/workflows/release-windows.yml` (manual dispatch or `v*` tags)
+builds two artifacts on windows-latest:
+
+- `FormatShift-<version>-Setup.exe` — NSIS installer (admin, installs to
+  `Program Files\FormatShift` with `binaries\` next to the exe, Start Menu
+  shortcuts, uninstaller + Add/Remove Programs entry). NSIS is installed
+  via chocolatey on the runner; the script lives in `nsis/formatshift.nsi`.
+- `FormatShift-<version>-portable-win-x86_64.zip` — same layout, no admin
+  needed. Per issue #12 this is a **manual-update build** until an updater
+  is integrated.
+
+Both get SHA256 sidecars. **The installer is currently unsigned**:
+SmartScreen will warn on first run (More info → Run anyway). Code signing
+is a Phase 7 item; signing keys must live in CI secrets/offline storage,
+never in the repo.

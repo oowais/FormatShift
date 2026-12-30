@@ -1,8 +1,29 @@
 name: CI
 
+# Path-filtered: CI only runs for changes to relevant files.
+# Docs-only (*.md, docs/**) and test-only (crates/**/tests/**) changes do
+# NOT trigger CI — run `cargo test --workspace` locally before pushing
+# those, or trigger manually via workflow_dispatch (Actions tab).
 on:
   push:
+    paths:
+      - 'crates/**/src/**'
+      - 'crates/**/Cargo.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'binaries/fetch_binaries.sh'
+      - 'binaries/fetch_binaries.ps1'
+      - '.github/workflows/ci.yml'
   pull_request:
+    paths:
+      - 'crates/**/src/**'
+      - 'crates/**/Cargo.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'binaries/fetch_binaries.sh'
+      - 'binaries/fetch_binaries.ps1'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
 
 jobs:
   test:
@@ -22,12 +43,12 @@ jobs:
 
       # Pinned binaries only: the fetch scripts verify SHA256 before use.
       # Integration tests report skipped samples explicitly in the log.
-      - name: Fetch pinned FFmpeg (Windows)
+      - name: Fetch pinned FFmpeg + upscaler (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./binaries/fetch_binaries.ps1
 
-      - name: Fetch pinned FFmpeg (Linux)
+      - name: Fetch pinned FFmpeg + upscaler (Linux)
         if: runner.os == 'Linux'
         run: sh binaries/fetch_binaries.sh
 

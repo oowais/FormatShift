@@ -1,15 +1,24 @@
 name: Windows release
 
 # Builds an installable Windows release: an NSIS installer plus a portable
-# ZIP, each with a SHA256 sidecar. Run manually from the Actions tab, or
-# push a v* tag. The installer is currently UNSIGNED — Windows SmartScreen
-# will warn on first run (More info -> Run anyway); code signing is a
-# Phase 7 item (see packaging/README.md).
+# ZIP, each with a SHA256 sidecar.
+#
+# Triggers:
+# - v* tag push: builds AND publishes the files as assets on the matching
+#   GitHub Release (what appears in the repo's Releases section).
+# - workflow_dispatch (Actions tab): builds and uploads run artifacts only.
+#
+# The installer is currently UNSIGNED — Windows SmartScreen will warn on
+# first run (More info -> Run anyway); code signing is a Phase 7 item
+# (see packaging/README.md).
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -75,3 +84,13 @@ jobs:
         with:
           name: FormatShift-Windows
           path: packaging\out\*
+
+      # Tag builds also publish to the repo's Releases section.
+      # Re-running the same tag fails on duplicate asset names; delete the
+      # old assets first if you need to rebuild a release.
+      - name: Publish to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packaging/out/*
+          generate_release_notes: true

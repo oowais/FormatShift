@@ -1,5 +1,19 @@
 # Packaging
 
+## Release policy
+
+- **GitHub Releases come from tags.** Pushing a `v*` tag (matching the
+  workspace `version` in `Cargo.toml`) triggers both release workflows,
+  which build and attach their files as assets on that tag's release:
+  Windows Setup.exe + portable ZIP (+ SHA256 sidecars) and the Linux
+  AppImage (+ SHA256). To cut a release: bump `version`, commit, then
+  `git tag v<version> && git push origin v<version>`.
+- **Manual dispatch** (`workflow_dispatch`, Actions tab) builds and
+  uploads run *artifacts* only — those live on the run page and expire;
+  they do not appear in the Releases section.
+- Re-running the same tag fails on duplicate asset names; delete the
+  release's old assets first if you need to rebuild it.
+
 ## Linux AppImage (issue #13)
 
 `build-appimage.sh` produces `packaging/out/FormatShift-<version>-x86_64.AppImage`

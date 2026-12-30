@@ -1,13 +1,20 @@
 name: AppImage
 
 # Linux packaging: builds FormatShift-<version>-x86_64.AppImage from the
-# release binary plus the pinned bundled binaries. Run manually from the
-# Actions tab, or push a v* tag to produce a release artifact.
+# release binary plus the pinned bundled binaries.
+#
+# Triggers:
+# - v* tag push: builds AND publishes the AppImage + SHA256 as assets on
+#   the matching GitHub Release.
+# - workflow_dispatch (Actions tab): builds and uploads run artifacts only.
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   appimage:
@@ -35,3 +42,11 @@ jobs:
           path: |
             packaging/out/*.AppImage
             packaging/out/*.AppImage.sha256
+
+      # Tag builds also publish to the repo's Releases section.
+      - name: Publish to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packaging/out/*
+          generate_release_notes: true

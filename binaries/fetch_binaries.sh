@@ -22,7 +22,11 @@ if ! command -v 7z >/dev/null 2>&1; then
       echo "Install it with: brew install p7zip" >&2
       ;;
     Linux*)
-      echo "Install it with your distro's p7zip package (e.g. 'sudo apt install p7zip-full' on Debian/Ubuntu)." >&2
+      if [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.*(arch|cachyos|manjaro|endeavour)' /etc/os-release; then
+        echo "Install it with: sudo pacman -S 7zip (older Arch systems may provide p7zip instead: sudo pacman -S p7zip)" >&2
+      else
+        echo "Install it with your distro's p7zip package (Debian/Ubuntu: 'sudo apt install p7zip-full'; Arch/CachyOS: 'sudo pacman -S 7zip')." >&2
+      fi
       ;;
     *)
       echo "Install 7-Zip and make sure '7z' is on PATH (Windows users can use fetch_binaries.ps1 instead)." >&2

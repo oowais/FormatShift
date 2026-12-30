@@ -18,7 +18,8 @@ below are third-party and keep their own licenses.
 | `resvg` / `usvg` | SVG rendering | Apache-2.0 OR MIT |
 | `psd` | PSD decoding | MIT OR Apache-2.0 |
 | `hayro` | PDF rendering (PDF → image), pure Rust | Apache-2.0 OR MIT |
-| `flate2` | zlib compression for the PDF writer | MIT OR Apache-2.0 |
+| `flate2` | zlib compression for the PDF writer and PNG text chunks | MIT OR Apache-2.0 |
+| `kamadak-exif` | EXIF reading (JPEG/PNG/WebP/HEIF containers) | BSD-2-Clause |
 
 ## Rust crates (dev-only, test sample generation)
 

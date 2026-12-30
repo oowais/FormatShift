@@ -18,6 +18,7 @@ resvg = "0.51"
 psd = "0.3"
 hayro = "0.10"
 flate2 = "1"
+kamadak-exif = "0.6"
 
 [dev-dependencies]
 # Used only to generate test samples (AVIF via FFmpeg, HEIC via heic-rs).

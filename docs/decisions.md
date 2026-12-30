@@ -53,3 +53,29 @@ so option values can be keyed and rendered generically.
 The spec allowed "tokio or plain threads + channels"; plain `std::thread` +
 `mpsc` was chosen to keep the dependency tree small. Cancellation polls a
 shared flag every 50 ms and kills the child process.
+
+## Phase 4 — privacy cleaner and video-to-frames
+
+### HEIC lossless strip is not available yet (warns instead)
+
+The spec lists HEIC among the strip formats but also requires warning before
+proceeding when a lossless strip is not possible. FFmpeg has no HEIC muxer
+(only AVIF), and hand-rolling HEIF `iloc` box surgery is error-prone, so
+HEIC strip currently returns a readable "not supported, file not modified"
+warning. Inspection works (kamadak-exif reads HEIF containers natively).
+AVIF strip works via FFmpeg remux (`-c copy`): EXIF/XMP are separate HEIF
+items, not streams, so the remux drops them while copying image data.
+
+### Metadata inspection via kamadak-exif 0.6
+
+kamadak-exif 0.6 reads EXIF directly from JPEG, PNG, WebP and HEIF
+containers, so inspection needs no per-format EXIF plumbing. PNG text
+chunks (tEXt/iTXt/zTXt) and XMP presence are detected with small
+hand-rolled parsers. MP4/MOV tags come from ffprobe.
+
+### Lossless strippers are hand-rolled and byte-verified
+
+JPG (segment rewrite), PNG (chunk filter) and WebP (RIFF chunk filter with
+VP8X flag clearing) strippers are original implementations; tests prove
+losslessness by byte-comparing scan data / IDAT / image chunks and decoded
+pixels before and after.

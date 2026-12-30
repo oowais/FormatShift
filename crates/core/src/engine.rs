@@ -7,7 +7,7 @@
 use crate::ffmpeg::{self, FfmpegBin};
 use crate::registry::find_tool;
 use crate::tools::convert;
-use crate::types::{Category, Job, Options, Tool, ToolKind};
+use crate::types::{Category, Job, Options, OptionsExt, Tool, ToolKind};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -195,6 +195,18 @@ fn execute_job(
                 convert::run_document_tool(tool, &job.input, &job.output, &job.options)
             }
             ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx, ffmpeg),
+            ToolKind::Metadata => {
+                crate::tools::metadata::strip(&job.input, &job.output, ffmpeg)
+                    .map(|_report| ())
+            }
+            ToolKind::Frames => ffmpeg
+                .ok_or_else(|| {
+                    "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH)."
+                        .to_string()
+                })
+                .and_then(|bin| {
+                    crate::tools::frames::run_frames_tool(job, cancel, event_tx, bin)
+                }),
             other => Err(format!(
                 "tool '{}' ({:?}) is not implemented yet",
                 tool.id, other
@@ -206,14 +218,20 @@ fn execute_job(
     match result {
         Ok(()) => JobOutcome::Done(job.output.clone()),
         Err(e) if e == "cancelled" => {
-            let _ = std::fs::remove_file(&job.output);
+            cleanup_output(&job.output);
             JobOutcome::Cancelled
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&job.output);
+            cleanup_output(&job.output);
             JobOutcome::Failed(e)
         }
     }
+}
+
+/// Remove a partial output file or directory (frames jobs output a folder).
+fn cleanup_output(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(path);
 }
 
 fn run_ffmpeg_job(
@@ -268,7 +286,7 @@ fn run_editor_job(
 }
 
 /// Run a prebuilt FFmpeg argument list with progress and cancellation.
-fn run_ffmpeg_argv(
+pub(crate) fn run_ffmpeg_argv(
     job: &Job,
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
@@ -331,13 +349,43 @@ pub fn build_job(
         return Err(format!("'{}' does not accept .{} files", tool.title, ext));
     }
     let (dir, _warning) = resolve_output_dir(output_dir, tool)?;
-    let out_ext = if tool.output_format == "same" {
-        ext
+    let output = if tool.id == "video-to-frames" {
+        // Frames jobs output either a directory of JPGs or a single PDF.
+        if options.choice("output", "folder") == "pdf" {
+            unique_output_path(&dir, input, "pdf")
+        } else {
+            unique_frames_dir(&dir, input)
+        }
     } else {
-        tool.output_format.to_string()
+        let out_ext = if tool.output_format == "same" {
+            ext
+        } else {
+            tool.output_format.to_string()
+        };
+        unique_output_path(&dir, input, &out_ext)
     };
-    let output = unique_output_path(&dir, input, &out_ext);
     Ok(Job::new(0, tool_id, input.to_path_buf(), output, options))
+}
+
+/// Collision-free directory for extracted frames: `<stem>_frames`,
+/// appending `-1`, `-2`, ... when taken.
+fn unique_frames_dir(dir: &Path, input: &Path) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("frames");
+    for i in 0..1000u32 {
+        let name = if i == 0 {
+            format!("{stem}_frames")
+        } else {
+            format!("{stem}_frames-{i}")
+        };
+        let candidate = dir.join(&name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}_frames-{}", std::process::id()))
 }
 
 /// Resolve the output directory: user-chosen, else the media-type default,

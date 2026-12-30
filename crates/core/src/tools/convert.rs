@@ -594,7 +594,7 @@ fn jpeg_entry(input: &Path) -> Result<ImageEntry, String> {
 }
 
 /// Decode any raster image and prepare it for PDF embedding (Flate RGB).
-fn raster_entry(input: &Path) -> Result<ImageEntry, String> {
+pub(crate) fn raster_entry(input: &Path) -> Result<ImageEntry, String> {
     let img = decode_image(input, None)?;
     let rgb = flatten_on_white(&img);
     let (width, height) = (rgb.width(), rgb.height());

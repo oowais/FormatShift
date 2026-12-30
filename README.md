@@ -5,10 +5,10 @@ Convert audio, video, images and documents, edit media, strip metadata, extract
 frames, and upscale images with AI — everything runs locally, nothing is
 uploaded, and originals are never modified.
 
-> Status: early development. The tool registry (53 tools) and the conversion
-> engine are implemented — all 48 format converters pass integration tests
-> on generated samples. Editors, privacy tools, AI upscaler and the desktop
-> UI are being built phase by phase.
+> Status: early development. The tool registry (53 tools), the conversion
+> engine (all 48 format converters), the three editors, the privacy cleaner
+> and video-to-frames are implemented and covered by integration tests.
+> The AI upscaler and the desktop UI are being built phase by phase.
 
 ## Build
 

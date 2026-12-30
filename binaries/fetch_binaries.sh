@@ -12,6 +12,25 @@
 set -eu
 cd "$(dirname "$0")"
 
+# 7z is required to extract the pinned archives on every platform
+# (FFmpeg packages and the realesrgan zips). Fail up front with an
+# install hint instead of mid-script.
+if ! command -v 7z >/dev/null 2>&1; then
+  echo "ERROR: '7z' not found on PATH; it is required to extract the pinned archives." >&2
+  case "$(uname -s)" in
+    Darwin*)
+      echo "Install it with: brew install p7zip" >&2
+      ;;
+    Linux*)
+      echo "Install it with your distro's p7zip package (e.g. 'sudo apt install p7zip-full' on Debian/Ubuntu)." >&2
+      ;;
+    *)
+      echo "Install 7-Zip and make sure '7z' is on PATH (Windows users can use fetch_binaries.ps1 instead)." >&2
+      ;;
+  esac
+  exit 1
+fi
+
 verify() {
   # verify <file> <expected-sha256>
   echo "Verifying SHA256 of $1"

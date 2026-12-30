@@ -80,3 +80,7 @@ History: NSIS (old-style wizard UI) and Velopack (two-file download model
 on GitHub Releases) were both tried and rejected — see
 `docs/decisions.md`. Issue #12 (built-in updates) therefore still needs
 its own updater (WinSparkle per `docs/update-spike.md`).
+
+License note: Inno Setup 7 is free for non-commercial use (what
+FormatShift is); a commercial Inno license would be needed if the
+project ever becomes a commercial product.

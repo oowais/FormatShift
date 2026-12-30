@@ -57,8 +57,12 @@ jobs:
             "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { throw "Pinned Inno Setup 7 ISCC.exe not found after install" }
-          $ver = (Get-Item $iscc).VersionInfo.FileVersion
-          if ($ver -notlike '7.1.1*') { throw "Unexpected ISCC version: $ver (expected 7.1.1.x)" }
+          # ISCC.exe carries no usable FileVersion resource (reads 0.0.0.0);
+          # its banner always prints the compiler engine version instead.
+          $banner = & $iscc 2>&1 | Out-String
+          if ($banner -notmatch 'Compiler engine version: Inno Setup 7\.1\.1') {
+            throw "Unexpected ISCC compiler banner: $banner"
+          }
           echo (Split-Path $iscc) >> $env:GITHUB_PATH
 
       - name: Generate changelog

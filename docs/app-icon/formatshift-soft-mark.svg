@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">FormatShift soft app icon mark</title>
+  <desc id="desc">Two overlapping documents surrounded by circular conversion arrows, with a transparent background.</desc>
+  <defs>
+    <linearGradient id="rear" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9e4f5"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c084fc"/>
+      <stop offset="0.55" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="arcA" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#67e8f9"/>
+    </linearGradient>
+    <linearGradient id="arcB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.22"/>
+    </filter>
+    <marker id="arrowViolet" viewBox="0 0 70 70" refX="58" refY="35" orient="auto" markerUnits="userSpaceOnUse" markerWidth="70" markerHeight="70">
+      <path d="M0 0 L70 35 L0 70 Z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 70 70" refX="58" refY="35" orient="auto" markerUnits="userSpaceOnUse" markerWidth="70" markerHeight="70">
+      <path d="M0 0 L70 35 L0 70 Z" fill="#67e8f9"/>
+    </marker>
+  </defs>
+  <path d="M300 700 C150 560 190 350 360 240 C480 160 640 180 740 260" fill="none" stroke="url(#arcA)" stroke-width="34" stroke-linecap="round" marker-end="url(#arrowViolet)"/>
+  <g filter="url(#shadow)">
+    <g transform="rotate(-8 410 450)">
+      <rect x="280" y="190" width="300" height="440" rx="38" fill="url(#rear)"/>
+      <path d="M500 190 H542 Q580 190 580 228 V270 Z" fill="#d8d3e8"/>
+    </g>
+    <g transform="rotate(7 580 500)">
+      <rect x="430" y="300" width="300" height="400" rx="40" fill="url(#front)"/>
+      <path d="M650 300 H692 Q730 300 730 338 V380 Z" fill="#e9d5ff" opacity="0.88"/>
+    </g>
+  </g>
+  <path d="M760 300 C900 470 820 700 640 770 C480 830 300 760 220 640" fill="none" stroke="url(#arcB)" stroke-width="34" stroke-linecap="round" marker-end="url(#arrowCyan)"/>
+</svg>

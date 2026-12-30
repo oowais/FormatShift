@@ -1,3 +1,7 @@
+// Release builds are pure GUI: no console window next to the app window.
+// Debug builds keep the console so the --tools printer works in a terminal.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! FormatShift desktop app — Phase 6 GPUI view layer (spike).
 //!
 //! The view renders `formatshift_appmodel::AppModel` (the swappable-UI

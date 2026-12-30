@@ -57,10 +57,11 @@ jobs:
             "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { throw "Pinned Inno Setup 7 ISCC.exe not found after install" }
-          # ISCC.exe carries no usable FileVersion resource (reads 0.0.0.0);
-          # its banner always prints the compiler engine version instead.
+          # ISCC.exe carries no usable FileVersion resource (reads 0.0.0.0).
+          # Its no-arg banner names the major version; the exact 7.1.1 engine
+          # version is asserted on the real compile output in the pack step.
           $banner = & $iscc 2>&1 | Out-String
-          if ($banner -notmatch 'Compiler engine version: Inno Setup 7\.1\.1') {
+          if ($banner -notmatch 'Inno Setup 7 Command-Line Compiler') {
             throw "Unexpected ISCC compiler banner: $banner"
           }
           echo (Split-Path $iscc) >> $env:GITHUB_PATH
@@ -85,8 +86,10 @@ jobs:
           Copy-Item LICENSE, THIRD-PARTY.md, README.md $stage\
           New-Item -ItemType Directory -Force packaging\out | Out-Null
           $out = (Resolve-Path packaging\out).Path
-          ISCC.exe "/DAppVersion=$version" "/DStageDir=$stage" "/DOutDir=$out" packaging\innosetup\formatshift.iss
+          $compile = & ISCC.exe "/DAppVersion=$version" "/DStageDir=$stage" "/DOutDir=$out" packaging\innosetup\formatshift.iss 2>&1 | Out-String
+          $compile
           if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed" }
+          if ($compile -notmatch 'Compiler engine version: Inno Setup 7\.1\.1') { throw "ISCC compiler is not the pinned 7.1.1" }
           Compress-Archive -Path "$stage\*" -DestinationPath "packaging\out\FormatShift-$version-portable-win-x86_64.zip" -Force
 
       - name: SHA256 sidecars

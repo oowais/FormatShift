@@ -1,0 +1,9 @@
+[package]
+name = "formatshift-appmodel"
+description = "UI-framework-free application model for FormatShift clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+formatshift-core = { path = "../core" }

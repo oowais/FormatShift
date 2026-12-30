@@ -129,3 +129,15 @@ Order in the image resizer: decode → scale/aspect → AI upscale (2x/4x) →
 encode. The driver sets the child's working directory to the binary's
 folder so the bundled `models/` directory resolves; cancellation kills the
 child and removes partial output.
+
+## Phase 6/7 planning — optional update checks (issue #12)
+
+The spec's section 10 listed auto-update servers as out of scope. On
+2026-12-30 the maintainer overrode that for installed Windows builds:
+an optional, disable-able update check against GitHub Releases is now in
+scope. Conversion and editing remain fully offline; no telemetry or
+accounts are permitted. The framework evaluation and recommendation
+(WinSparkle) live in `docs/update-spike.md`. The `AGENTS.md` "Offline
+only" rule still needs a matching amendment — proposed there; per repo
+rules AGENTS.md changes are maintainer-approved, so it has not been
+edited yet.

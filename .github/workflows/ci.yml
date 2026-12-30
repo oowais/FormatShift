@@ -67,3 +67,12 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # Issue #11 boundary guard: core and the app model must stay free
+      # of UI frameworks so the UI stays swappable and core stays
+      # portable (headless) for future clients.
+      - name: Verify core + appmodel stay UI-free
+        if: runner.os == 'Linux'
+        run: |
+          ! cargo tree -p formatshift-core -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'
+          ! cargo tree -p formatshift-appmodel -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'

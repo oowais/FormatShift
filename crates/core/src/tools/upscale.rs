@@ -40,17 +40,22 @@ pub fn discover() -> Option<PathBuf> {
 }
 
 fn bundled_dirs() -> Vec<PathBuf> {
+    // Walk up from the executable and the working directory (up to 8 levels
+    // each) — Cargo's target layout depth varies across versions.
     let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.join("binaries"));
-            if let Some(root) = dir.ancestors().nth(3) {
-                dirs.push(root.join("binaries"));
-            }
+    let mut push_ancestors = |start: Option<&Path>| {
+        let mut dir = start;
+        for _ in 0..8 {
+            let Some(d) = dir else { break };
+            dirs.push(d.join("binaries"));
+            dir = d.parent();
         }
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        push_ancestors(exe.parent());
     }
     if let Ok(cwd) = std::env::current_dir() {
-        dirs.push(cwd.join("binaries"));
+        push_ancestors(Some(cwd.as_path()));
     }
     dirs
 }

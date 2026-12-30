@@ -18,8 +18,8 @@ mod ui;
 
 use formatshift_appmodel::AppModel;
 use gpui::{
-    App, Bounds, Context, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*,
-    px, size,
+    App, Bounds, Context, FocusHandle, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    prelude::*, px, size,
 };
 
 struct AppView {
@@ -27,6 +27,12 @@ struct AppView {
     /// UI-only palette state (issue #20 item 3); persistence lands with
     /// the interaction-contracts step.
     theme_mode: ui::theme::ThemeMode,
+    /// UI-only sidebar state (issue #20 items 3/4): collapse toggle and
+    /// keyboard navigation focus.
+    sidebar_collapsed: bool,
+    nav_focus: usize,
+    nav_focus_visible: bool,
+    nav_focus_handle: FocusHandle,
 }
 
 impl Render for AppView {
@@ -59,9 +65,13 @@ fn main() {
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|_| AppView {
+                cx.new(|cx| AppView {
                     model: AppModel::new(),
                     theme_mode: ui::theme::ThemeMode::default(),
+                    sidebar_collapsed: false,
+                    nav_focus: 0,
+                    nav_focus_visible: false,
+                    nav_focus_handle: cx.focus_handle(),
                 })
             },
         )

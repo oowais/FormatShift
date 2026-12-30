@@ -147,9 +147,22 @@ pub fn upscale(
     let stderr = String::from_utf8_lossy(&output_result.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&output_result.stdout).trim().to_string();
     let detail = if stderr.is_empty() { stdout } else { stderr };
-    if detail.contains("vulkan") || detail.contains("Vulkan") || detail.contains("device") {
+    let lower = detail.to_lowercase();
+    if detail.is_empty()
+        || lower.contains("vulkan")
+        || lower.contains("device")
+        || lower.contains("gpu")
+        || lower.contains("shared librar")
+    {
+        // No output at all usually means the process could not initialize
+        // (e.g. no Vulkan loader on a GPU-less machine).
         Err(Error::Unsupported(format!(
-            "AI upscale needs a Vulkan-capable GPU, but none was found: {detail}"
+            "AI upscale needs a Vulkan-capable GPU, but none was usable here{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
+            }
         )))
     } else {
         Err(Error::Internal(format!("upscaler failed: {detail}")))

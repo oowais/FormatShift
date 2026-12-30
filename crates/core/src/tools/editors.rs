@@ -5,6 +5,7 @@
 //! pixels with the `image` crate. AI upscale is wired in during the upscaler
 //! phase.
 
+use crate::engine::EngineEvent;
 use crate::error::{Error, Result};
 use crate::ffmpeg::StreamInfo;
 use crate::tools::convert;
@@ -12,6 +13,7 @@ use crate::types::{AspectMode, Job, Options, OptionsExt};
 use image::RgbaImage;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 
 // ---------------------------------------------------------------------------
 // Video editor
@@ -240,8 +242,13 @@ fn audio_codec_args(ext: &str) -> Vec<String> {
 
 /// Run the image resizer: scale (percent or exact dimensions), aspect ratio
 /// with cropped / blurred-edges / white-bars modes. Checks cancellation
-/// between units of work.
-pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
+/// between units of work. AI upscale progress is forwarded as engine
+/// progress events.
+pub fn run_image_resizer(
+    job: &Job,
+    cancel: &AtomicBool,
+    event_tx: &Sender<EngineEvent>,
+) -> Result<()> {
     let options = &job.options;
     let input = &job.input;
     let output = &job.output;
@@ -291,7 +298,11 @@ pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
     // AI upscale (2x/4x) runs last, on the resized/framed image.
     if upscale != "none" {
         let scale: u32 = if upscale == "4x" { 4 } else { 2 };
-        out = apply_ai_upscale(&out, scale, cancel)?;
+        let job_id = job.id;
+        let on_progress = |fraction: f32| {
+            let _ = event_tx.send(EngineEvent::Progress { job_id, fraction });
+        };
+        out = apply_ai_upscale(&out, scale, cancel, Some(&on_progress))?;
     }
     check_cancel(cancel)?;
 
@@ -300,7 +311,12 @@ pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
 
 /// Run the realesrgan-ncnn-vulkan driver on an in-memory image via
 /// temporary PNG files.
-fn apply_ai_upscale(img: &RgbaImage, scale: u32, cancel: &AtomicBool) -> Result<RgbaImage> {
+fn apply_ai_upscale(
+    img: &RgbaImage,
+    scale: u32,
+    cancel: &AtomicBool,
+    on_progress: Option<&dyn Fn(f32)>,
+) -> Result<RgbaImage> {
     let tmp_in = convert::temp_path("png");
     let tmp_out = convert::temp_path("png");
     let result = (|| {
@@ -311,6 +327,7 @@ fn apply_ai_upscale(img: &RgbaImage, scale: u32, cancel: &AtomicBool) -> Result<
             scale,
             crate::tools::upscale::DEFAULT_MODEL,
             cancel,
+            on_progress,
         )?;
         image::open(&tmp_out)
             .map(|i| i.to_rgba8())

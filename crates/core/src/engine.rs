@@ -304,7 +304,7 @@ fn run_editor_job(
             };
             run_ffmpeg_argv(job, cancel, event_tx, bin, args)
         }
-        "image-resizer" => crate::tools::editors::run_image_resizer(job, cancel),
+        "image-resizer" => crate::tools::editors::run_image_resizer(job, cancel, event_tx),
         other => Err(Error::Unsupported(format!("unknown editor: {other}"))),
     }
 }

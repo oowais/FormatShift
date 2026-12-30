@@ -40,7 +40,7 @@ macro_rules! skip_unless_upscaler {
 /// skip (CI runners are GPU-less) rather than a failure. Real errors panic.
 macro_rules! run_upscale_or_skip {
     ($input:expr, $output:expr, $scale:expr) => {
-        match upscale::upscale($input, $output, $scale, upscale::DEFAULT_MODEL, &AtomicBool::new(false)) {
+        match upscale::upscale($input, $output, $scale, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None) {
             Ok(_) => {}
             Err(Error::Unsupported(msg)) => {
                 eprintln!("SKIP: upscaler cannot run in this environment: {msg}");
@@ -130,12 +130,56 @@ fn upscale_output_is_plausible_not_noise() {
 }
 
 #[test]
+fn upscale_reports_progress_through_callback() {
+    skip_unless_upscaler!();
+    let dir = test_dir("progress");
+    let input = dir.join("in.png");
+    let output = dir.join("out.png");
+    // Large enough to need several tiles, so multiple progress lines appear.
+    make_test_image(&input, 512, 512);
+
+    let fractions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let collected = std::sync::Arc::clone(&fractions);
+    let callback = move |f: f32| collected.lock().unwrap().push(f);
+
+    match upscale::upscale(
+        &input,
+        &output,
+        2,
+        upscale::DEFAULT_MODEL,
+        &AtomicBool::new(false),
+        Some(&callback),
+    ) {
+        Ok(_) => {}
+        Err(Error::Unsupported(msg)) => {
+            eprintln!("SKIP: upscaler cannot run in this environment: {msg}");
+            return;
+        }
+        Err(e) => panic!("upscale failed: {e}"),
+    }
+
+    let fractions = fractions.lock().unwrap();
+    assert!(!fractions.is_empty(), "expected progress callbacks");
+    assert_eq!(
+        fractions.last().copied(),
+        Some(1.0),
+        "final callback must be 1.0"
+    );
+    for pair in fractions.windows(2) {
+        assert!(
+            pair[1] >= pair[0] - 1e-6,
+            "progress must not go backwards: {fractions:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_scale_is_rejected() {
     let dir = test_dir("badscale");
     let input = dir.join("in.png");
     let output = dir.join("out.png");
     make_test_image(&input, 8, 8);
-    let err = upscale::upscale(&input, &output, 3, upscale::DEFAULT_MODEL, &AtomicBool::new(false))
+    let err = upscale::upscale(&input, &output, 3, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None)
         .expect_err("scale 3 must be rejected");
     assert!(
         err.to_string().contains("2x or 4x"),
@@ -155,7 +199,7 @@ fn missing_binary_is_a_readable_error() {
     let input = dir.join("in.png");
     let output = dir.join("out.png");
     make_test_image(&input, 8, 8);
-    let err = upscale::upscale(&input, &output, 2, upscale::DEFAULT_MODEL, &AtomicBool::new(false))
+    let err = upscale::upscale(&input, &output, 2, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None)
         .expect_err("missing binary must error");
     assert!(
         err.to_string().contains("not found"),

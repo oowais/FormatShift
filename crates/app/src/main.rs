@@ -29,13 +29,19 @@ struct AppView {
 impl Render for AppView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .flex()
+            .relative()
             .size_full()
             .bg(ui::theme::bg())
             .text_color(ui::theme::text())
-            .child(self.render_sidebar(cx))
-            .child(self.render_center(cx))
-            .child(self.render_detail(cx))
+            .child(
+                div()
+                    .flex()
+                    .size_full()
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_center(cx))
+                    .child(self.render_detail(cx)),
+            )
+            .children(self.render_runtime_dialog(cx))
     }
 }
 

@@ -19,6 +19,8 @@ use formatshift_core::types::{
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Displayable state of one job, folded from engine events.
 #[derive(Debug, Clone)]
@@ -31,6 +33,45 @@ pub struct JobView {
     pub error: Option<String>,
 }
 
+/// Which runtime a download dialog refers to (issue #17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeKind {
+    Ffmpeg,
+    Upscaler,
+}
+
+/// Availability of one runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeStatus {
+    Ready,
+    Missing,
+    Downloading,
+    Failed,
+}
+
+/// Phase of the runtime download dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogPhase {
+    Confirm,
+    Progress,
+    Error,
+}
+
+/// Background download handle: plain thread + shared state, no UI types.
+struct DownloadTask {
+    kind: RuntimeKind,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<Mutex<f32>>,
+    result: Arc<Mutex<Option<Result<()>>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Recover a poisoned lock: a panicking download thread must not take down
+/// the model.
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// All client-side state a UI needs. No UI framework types anywhere.
 pub struct AppModel {
     search: String,
@@ -39,6 +80,12 @@ pub struct AppModel {
     option_overrides: BTreeMap<String, Options>,
     jobs: BTreeMap<u64, JobView>,
     output_dir: Option<PathBuf>,
+    ffmpeg_status: RuntimeStatus,
+    upscaler_status: RuntimeStatus,
+    dialog: Option<RuntimeKind>,
+    download: Option<DownloadTask>,
+    download_progress: f32,
+    download_error: Option<String>,
 }
 
 impl Default for AppModel {
@@ -49,14 +96,22 @@ impl Default for AppModel {
 
 impl AppModel {
     pub fn new() -> Self {
-        AppModel {
+        let mut model = AppModel {
             search: String::new(),
             category: None,
             selected: None,
             option_overrides: BTreeMap::new(),
             jobs: BTreeMap::new(),
             output_dir: None,
-        }
+            ffmpeg_status: RuntimeStatus::Missing,
+            upscaler_status: RuntimeStatus::Missing,
+            dialog: None,
+            download: None,
+            download_progress: 0.0,
+            download_error: None,
+        };
+        model.refresh_runtime_status();
+        model
     }
 
     // -- Browsing ---------------------------------------------------------
@@ -221,6 +276,160 @@ impl AppModel {
             )
         });
     }
+
+    // -- Runtime downloads (issue #17) --------------------------------------
+
+    /// Refresh runtime availability from the environment. Cheap existence
+    /// checks only — no capability probing.
+    pub fn refresh_runtime_status(&mut self) {
+        self.ffmpeg_status = if formatshift_core::runtime::any_ffmpeg_present() {
+            RuntimeStatus::Ready
+        } else {
+            RuntimeStatus::Missing
+        };
+        self.upscaler_status = if formatshift_core::tools::upscale::discover().is_some() {
+            RuntimeStatus::Ready
+        } else {
+            RuntimeStatus::Missing
+        };
+    }
+
+    pub fn runtime_status(&self, kind: RuntimeKind) -> RuntimeStatus {
+        match kind {
+            RuntimeKind::Ffmpeg => self.ffmpeg_status,
+            RuntimeKind::Upscaler => self.upscaler_status,
+        }
+    }
+
+    fn set_runtime_status(&mut self, kind: RuntimeKind, status: RuntimeStatus) {
+        match kind {
+            RuntimeKind::Ffmpeg => self.ffmpeg_status = status,
+            RuntimeKind::Upscaler => self.upscaler_status = status,
+        }
+    }
+
+    pub fn open_runtime_dialog(&mut self, kind: RuntimeKind) {
+        self.dialog = Some(kind);
+        self.download_error = None;
+    }
+
+    /// Close the dialog; an active download is cancelled first.
+    pub fn close_runtime_dialog(&mut self) {
+        self.cancel_download();
+        self.dialog = None;
+        self.download_error = None;
+    }
+
+    pub fn runtime_dialog(&self) -> Option<RuntimeKind> {
+        self.dialog
+    }
+
+    pub fn dialog_phase(&self) -> Option<DialogPhase> {
+        self.dialog?;
+        if self.download_error.is_some() {
+            Some(DialogPhase::Error)
+        } else if self.download.is_some() {
+            Some(DialogPhase::Progress)
+        } else {
+            Some(DialogPhase::Confirm)
+        }
+    }
+
+    pub fn download_progress(&self) -> f32 {
+        self.download_progress
+    }
+
+    pub fn download_error(&self) -> Option<&str> {
+        self.download_error.as_deref()
+    }
+
+    pub fn download_active(&self) -> bool {
+        self.download.is_some()
+    }
+
+    /// Start the pinned runtime download on a background thread. The UI
+    /// polls `poll_download` until `download_active()` returns false.
+    pub fn begin_download(&mut self, kind: RuntimeKind) {
+        if self.download.is_some() {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new(0f32));
+        let result: Arc<Mutex<Option<Result<()>>>> = Arc::new(Mutex::new(None));
+        let (cancel2, progress2, result2) =
+            (Arc::clone(&cancel), Arc::clone(&progress), Arc::clone(&result));
+        let thread = std::thread::spawn(move || {
+            let on_progress = |p: f32| {
+                *lock_recover(&progress2) = p;
+            };
+            let res = match kind {
+                RuntimeKind::Ffmpeg => {
+                    formatshift_core::dl::install_ffmpeg(&cancel2, &on_progress)
+                }
+                RuntimeKind::Upscaler => {
+                    formatshift_core::dl::install_upscaler(&cancel2, &on_progress)
+                }
+            };
+            *lock_recover(&result2) = Some(res);
+        });
+        self.download = Some(DownloadTask {
+            kind,
+            cancel,
+            progress,
+            result,
+            thread: Some(thread),
+        });
+        self.download_progress = 0.0;
+        self.download_error = None;
+        self.set_runtime_status(kind, RuntimeStatus::Downloading);
+        self.dialog = Some(kind);
+    }
+
+    /// Fold background download state into the model. Call periodically
+    /// while `download_active()` is true.
+    pub fn poll_download(&mut self) {
+        let Some(task) = self.download.as_ref() else {
+            return;
+        };
+        self.download_progress = *lock_recover(&task.progress);
+        if lock_recover(&task.result).is_none() {
+            return; // still running
+        }
+        let Some(task) = self.download.take() else {
+            return;
+        };
+        if let Some(handle) = task.thread {
+            let _ = handle.join();
+        }
+        let outcome = lock_recover(&task.result).take();
+        let Some(outcome) = outcome else {
+            return;
+        };
+        match outcome {
+            Ok(()) => {
+                self.set_runtime_status(task.kind, RuntimeStatus::Ready);
+                self.download_progress = 1.0;
+                self.dialog = None;
+                self.refresh_runtime_status();
+            }
+            Err(Error::Cancelled) => {
+                self.set_runtime_status(task.kind, RuntimeStatus::Missing);
+                self.dialog = None;
+            }
+            Err(e) => {
+                self.set_runtime_status(task.kind, RuntimeStatus::Failed);
+                self.download_error = Some(e.to_string());
+            }
+        }
+    }
+
+    /// Ask the background download to stop; `poll_download` folds the
+    /// cancellation into the state.
+    pub fn cancel_download(&mut self) {
+        if let Some(task) = &self.download {
+            task.cancel.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 /// Search matching: every whitespace-separated token of the query must
@@ -303,6 +512,30 @@ mod tests {
             options.get("fps"),
             Some(&OptionValue::Choice("15".to_string()))
         );
+    }
+
+    #[test]
+    fn runtime_dialog_state_machine() {
+        let mut model = AppModel::new();
+        assert_eq!(model.runtime_dialog(), None);
+        assert_eq!(model.dialog_phase(), None);
+
+        model.open_runtime_dialog(RuntimeKind::Ffmpeg);
+        assert_eq!(model.runtime_dialog(), Some(RuntimeKind::Ffmpeg));
+        assert_eq!(model.dialog_phase(), Some(DialogPhase::Confirm));
+
+        model.close_runtime_dialog();
+        assert_eq!(model.runtime_dialog(), None);
+        assert!(!model.download_active());
+    }
+
+    #[test]
+    fn poll_without_download_is_noop() {
+        let mut model = AppModel::new();
+        model.poll_download();
+        assert!(!model.download_active());
+        assert_eq!(model.download_progress(), 0.0);
+        assert_eq!(model.download_error(), None);
     }
 
     #[test]

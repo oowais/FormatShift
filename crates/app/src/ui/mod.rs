@@ -4,5 +4,6 @@
 
 pub mod theme;
 mod detail_panel;
+mod runtime_dialog;
 mod sidebar;
 mod tool_grid;

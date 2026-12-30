@@ -24,3 +24,9 @@ pub fn text_muted() -> Rgba {
 pub fn border() -> Rgba {
     rgb(0x26262e)
 }
+pub fn error() -> Rgba {
+    rgb(0xf87171)
+}
+pub fn ok() -> Rgba {
+    rgb(0x4ade80)
+}

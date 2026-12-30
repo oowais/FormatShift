@@ -1,0 +1,238 @@
+//! Runtime download consent dialog (issue #17).
+//!
+//! The app is offline-first: no network access happens without explicit
+//! user consent. This dialog is the only place a runtime download can
+//! start — Confirm phase explains what will be downloaded and from
+//! where, Progress shows cancellable progress, Error surfaces readable
+//! failures with a retry path.
+
+use crate::AppView;
+use crate::ui::theme;
+use formatshift_appmodel::{DialogPhase, RuntimeKind};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px, rgba};
+use std::time::Duration;
+
+impl AppView {
+    /// Overlay dialog; `None` when no runtime dialog is open. Rendered as
+    /// the last child of the root so it floats above the three panes.
+    pub(crate) fn render_runtime_dialog(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let kind = self.model.runtime_dialog()?;
+        let phase = self.model.dialog_phase()?;
+
+        let title = match kind {
+            RuntimeKind::Ffmpeg => "FFmpeg runtime",
+            RuntimeKind::Upscaler => "AI upscaler runtime",
+        };
+
+        let mut card = div()
+            .w(px(440.))
+            .rounded_lg()
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            );
+
+        match phase {
+            DialogPhase::Confirm => {
+                card = card
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme::text_muted())
+                            .child(confirm_body(kind)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(dialog_button(
+                                cx,
+                                "runtime-cancel",
+                                "Cancel",
+                                false,
+                                |this, _cx| this.model.close_runtime_dialog(),
+                            ))
+                            .child(dialog_button(
+                                cx,
+                                "runtime-confirm",
+                                "Download",
+                                true,
+                                move |this, cx| {
+                                    this.model.begin_download(kind);
+                                    this.spawn_download_poller(cx);
+                                },
+                            )),
+                    );
+            }
+            DialogPhase::Progress => {
+                let progress = self.model.download_progress();
+                let pct = (progress * 100.0).round() as u32;
+                card = card
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme::text_muted())
+                            .child(format!("Downloading {title}… {pct}%")),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(8.))
+                            .rounded_md()
+                            .overflow_hidden()
+                            .bg(theme::border())
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(392.0 * progress))
+                                    .rounded_md()
+                                    .bg(theme::accent()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::text_muted())
+                            .child("Verified against a pinned SHA-256 checksum. Cancel discards the partial download."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(dialog_button(
+                                cx,
+                                "runtime-cancel-download",
+                                "Cancel",
+                                false,
+                                |this, _cx| this.model.cancel_download(),
+                            )),
+                    );
+            }
+            DialogPhase::Error => {
+                let message = self
+                    .model
+                    .download_error()
+                    .unwrap_or("Unknown error")
+                    .to_string();
+                card = card
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme::error())
+                            .child(message),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(dialog_button(
+                                cx,
+                                "runtime-error-close",
+                                "Close",
+                                false,
+                                |this, _cx| this.model.close_runtime_dialog(),
+                            ))
+                            .child(dialog_button(
+                                cx,
+                                "runtime-error-retry",
+                                "Retry",
+                                true,
+                                move |this, cx| {
+                                    this.model.begin_download(kind);
+                                    this.spawn_download_poller(cx);
+                                },
+                            )),
+                    );
+            }
+        }
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000aa))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card),
+        )
+    }
+
+    /// Poll the model's background download until it finishes, folding
+    /// progress and the final result into view state.
+    pub(crate) fn spawn_download_poller(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let active = match this.update(cx, |view, cx| {
+                    view.model.poll_download();
+                    cx.notify();
+                    view.model.download_active()
+                }) {
+                    Ok(active) => active,
+                    // View was dropped (window closed): stop polling.
+                    Err(_) => false,
+                };
+                if !active {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+fn confirm_body(kind: RuntimeKind) -> &'static str {
+    match kind {
+        RuntimeKind::Ffmpeg => {
+            "FormatShift needs FFmpeg to convert files. With your permission it will be downloaded once from the official FFmpeg distributor, verified against a pinned SHA-256 checksum, and stored in your user data folder. It stays installed across app updates. Your files are never uploaded."
+        }
+        RuntimeKind::Upscaler => {
+            "The AI upscaler (Real-ESRGAN) and its model will be downloaded once from the official distributor, verified against a pinned SHA-256 checksum, and stored in your user data folder. It stays installed across app updates. Your images are never uploaded."
+        }
+    }
+}
+
+fn dialog_button(
+    cx: &mut Context<AppView>,
+    id: &'static str,
+    label: &'static str,
+    primary: bool,
+    on_click: impl Fn(&mut AppView, &mut Context<AppView>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_4()
+        .py_2()
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .font_weight(FontWeight::BOLD)
+        .when(primary, |d| d.bg(theme::accent()).text_color(theme::text()))
+        .when(!primary, |d| {
+            d.border_1()
+                .border_color(theme::border())
+                .text_color(theme::text_muted())
+        })
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            on_click(this, cx);
+            cx.notify();
+        }))
+}

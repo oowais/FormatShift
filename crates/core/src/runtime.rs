@@ -319,6 +319,12 @@ pub fn resolve_any() -> Result<Runtime> {
     resolve_impl("<any>", &[], candidates(), &|p| caps_for(p))
 }
 
+/// Cheap existence check (no capability probing): is any ffmpeg+ffprobe
+/// pair visible to the resolver?
+pub fn any_ffmpeg_present() -> bool {
+    !candidates().is_empty()
+}
+
 /// Resolve a runtime against an explicit capability list, for helpers that
 /// know what they need but not the whole tool (image decode/encode paths).
 pub fn resolve_with_caps(tool_id: &'static str, required: &[Capability]) -> Result<Runtime> {

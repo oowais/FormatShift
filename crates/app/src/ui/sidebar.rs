@@ -7,11 +7,11 @@
 use crate::AppView;
 use crate::ui::theme;
 use crate::ui::theme::{ThemeMode, ThemeTokens};
+use crate::ui::tooltip::tooltip;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
 use gpui::{
-    AnyElement, AnyView, AppContext, Context, FontWeight, IntoElement, KeyDownEvent, Render, Window,
-    div, prelude::*, px, rgba,
+    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, div, prelude::*, px, rgba,
 };
 
 /// One navigable sidebar row.
@@ -36,35 +36,6 @@ pub(crate) enum NavKind {
 pub(crate) struct NavGroup {
     pub label: &'static str,
     pub entries: Vec<NavEntry>,
-}
-
-/// Tooltip content: GPUI tooltips are views (AnyView wraps an entity).
-struct SidebarTooltip {
-    text: String,
-    tokens: ThemeTokens,
-}
-
-impl Render for SidebarTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.tokens;
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(t.surface)
-            .border_1()
-            .border_color(t.border)
-            .text_xs()
-            .text_color(t.text)
-            .child(self.text.clone())
-    }
-}
-
-fn tooltip(text: String, t: ThemeTokens) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView {
-    move |_, app| AnyView::from(app.new(|_| SidebarTooltip {
-        text: text.clone(),
-        tokens: t,
-    }))
 }
 
 impl AppView {

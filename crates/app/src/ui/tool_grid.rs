@@ -1,8 +1,15 @@
-//! Center pane: page heading, search box, and the tool card grid
-//! generated from the registry via the model.
+//! Center pane: page heading, search box, and the responsive tool card
+//! grid generated from the registry via the model (issue #20 item 5).
+//!
+//! Cards use flex-basis + grow inside a wrapping row: 240px basis, no
+//! shrink, grow to fill each row — so the column count emerges from the
+//! available width (1 narrow / 2 medium / 3+ wide) with no measurement
+//! code, and the grid fills its container without dead space.
 
 use crate::AppView;
 use crate::ui::theme;
+use crate::ui::theme::ThemeTokens;
+use formatshift_core::types::{Category, Tool};
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 
 impl AppView {
@@ -14,46 +21,46 @@ impl AppView {
         let selected = self.model.selected_tool().map(|t| t.id);
         let tools = self.model.visible_tools();
         let t = theme::tokens(self.theme_mode);
+        let grouped = self.model.category().is_none();
 
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for tool in tools {
-            let is_selected = selected == Some(tool.id);
-            grid = grid.child(
-                div()
-                    .id(tool.id)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .w(px(220.))
-                    .p_4()
-                    .rounded_lg()
-                    .border_1()
-                    .cursor_pointer()
-                    .border_color(if is_selected { t.primary } else { t.border })
-                    .when(is_selected, |d| d.bg(t.primary))
-                    .when(!is_selected, |d| {
-                        d.bg(t.surface).hover(|s| s.bg(t.surface_hover))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.model.select_tool(Some(tool.id));
-                        cx.notify();
-                    }))
+        let mut scroll = div()
+            .id("tool-scroll")
+            .flex_1()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w_full();
+
+        if grouped {
+            // Category section headings in the All tools view (item 5).
+            for category in Category::ALL {
+                let items: Vec<&'static Tool> = tools
+                    .iter()
+                    .copied()
+                    .filter(|tool| tool.category == category)
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                scroll = scroll
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .child(tool.title),
+                            .px_1()
+                            .pt_2()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_muted)
+                            .child(format!(
+                                "{} · {}",
+                                category.label().to_uppercase(),
+                                items.len()
+                            )),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(if is_selected {
-                                t.on_primary
-                            } else {
-                                t.text_muted
-                            })
-                            .child(tool.description),
-                    ),
-            );
+                    .child(self.tool_grid(&items, selected, t, cx));
+            }
+        } else {
+            scroll = scroll.child(self.tool_grid(&tools, selected, t, cx));
         }
 
         div()
@@ -76,12 +83,77 @@ impl AppView {
                     )
                     .child(self.render_search_box()),
             )
+            .child(scroll)
+    }
+
+    /// Wrapping row of responsive cards (issue #20 item 5).
+    fn tool_grid(
+        &mut self,
+        tools: &[&'static Tool],
+        selected: Option<&'static str>,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut grid = div().flex().flex_wrap().gap_3().w_full();
+        for tool in tools {
+            grid = grid.child(self.tool_card(tool, selected == Some(tool.id), t, cx));
+        }
+        grid
+    }
+
+    fn tool_card(
+        &mut self,
+        tool: &'static Tool,
+        is_selected: bool,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = tool.id;
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .gap_1()
+            // Responsive sizing: 240px basis, never shrink below it,
+            // grow to fill leftover row space.
+            .flex_basis(px(240.))
+            .flex_grow(1.)
+            .flex_shrink(0.)
+            .h(px(92.))
+            .overflow_hidden()
+            .p_4()
+            .rounded_lg()
+            .border_1()
+            .cursor_pointer()
+            .border_color(if is_selected { t.primary } else { t.border })
+            .when(is_selected, |d| d.bg(t.selection_soft))
+            .when(!is_selected, |d| {
+                d.bg(t.surface).hover(|s| s.bg(t.surface_hover))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.model.select_tool(Some(id));
+                cx.notify();
+            }))
             .child(
                 div()
-                    .id("tool-scroll")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(grid),
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(if is_selected {
+                        t.selection_text
+                    } else {
+                        t.text
+                    })
+                    .child(tool.title),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .line_clamp(2)
+                    .text_color(if is_selected {
+                        t.selection_text
+                    } else {
+                        t.text_muted
+                    })
+                    .child(tool.description),
             )
     }
 

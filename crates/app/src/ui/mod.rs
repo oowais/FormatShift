@@ -8,3 +8,4 @@ mod runtime_dialog;
 mod shell;
 mod sidebar;
 mod tool_grid;
+mod tooltip;

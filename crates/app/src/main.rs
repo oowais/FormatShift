@@ -33,6 +33,9 @@ struct AppView {
     nav_focus: usize,
     nav_focus_visible: bool,
     nav_focus_handle: FocusHandle,
+    /// UI-only panel state (issue #20 items 3/6): inspector width in px,
+    /// drag-resized within 320–480 (default 400).
+    inspector_width: f32,
 }
 
 impl Render for AppView {
@@ -72,6 +75,7 @@ fn main() {
                     nav_focus: 0,
                     nav_focus_visible: false,
                     nav_focus_handle: cx.focus_handle(),
+                    inspector_width: 400.0,
                 })
             },
         )

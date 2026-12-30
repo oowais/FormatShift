@@ -1,5 +1,6 @@
 //! Right detail panel: selected tool's title, formats, option summary,
-//! and the Convert button placeholder.
+//! and the Convert button placeholder. Visibility is controlled by the
+//! shell (ui/shell.rs) — this panel only renders while a tool is selected.
 
 use crate::AppView;
 use crate::ui::theme;
@@ -22,13 +23,6 @@ impl AppView {
             .border_color(t.border)
             .p_5()
             .gap_4()
-            .when(tool.is_none(), |d| {
-                d.child(
-                    div()
-                        .text_color(t.text_muted)
-                        .child("Select a tool to see its options."),
-                )
-            })
             .when_some(tool, |d, tool| {
                 let mut panel = d
                     .child(

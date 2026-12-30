@@ -18,8 +18,8 @@ mod ui;
 
 use formatshift_appmodel::AppModel;
 use gpui::{
-    App, Bounds, Context, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    App, Bounds, Context, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*,
+    px, size,
 };
 
 struct AppView {
@@ -31,21 +31,9 @@ struct AppView {
 
 impl Render for AppView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = ui::theme::tokens(self.theme_mode);
-        div()
-            .relative()
-            .size_full()
-            .bg(t.bg)
-            .text_color(t.text)
-            .child(
-                div()
-                    .flex()
-                    .size_full()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_center(cx))
-                    .child(self.render_detail(cx)),
-            )
-            .children(self.render_runtime_dialog(cx))
+        // Layout lives in ui/shell.rs (issue #20 item 3); this crate root
+        // keeps startup, window creation and the AppView state.
+        self.render_shell(cx)
     }
 }
 
@@ -62,6 +50,8 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Issue #20 item 1: minimum window 1024x700.
+                window_min_size: Some(size(px(1024.), px(700.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("FormatShift".into()),
                     ..Default::default()

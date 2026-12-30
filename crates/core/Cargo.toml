@@ -6,3 +6,27 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "bmp",
+    "tiff",
+    "ico",
+] }
+resvg = "0.51"
+psd = "0.3"
+hayro = "0.10"
+flate2 = "1"
+
+[dev-dependencies]
+# Used only to generate test samples (AVIF via FFmpeg, HEIC via heic-rs).
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "bmp",
+    "tiff",
+    "ico",
+] }
+heic-rs = "0.2"

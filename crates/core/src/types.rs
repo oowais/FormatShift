@@ -184,11 +184,12 @@ pub enum OptionValue {
 pub type Options = BTreeMap<String, OptionValue>;
 
 /// Helpers for reading option values with the spec default as fallback.
+/// Method names avoid collisions with `BTreeMap` inherent methods.
 pub trait OptionsExt {
     fn choice(&self, id: &str, default: &str) -> String;
     fn number(&self, id: &str, default: f64) -> f64;
     fn flag(&self, id: &str, default: bool) -> bool;
-    fn range(&self, id: &str) -> Option<(String, String)>;
+    fn time_range(&self, id: &str) -> Option<(String, String)>;
     fn aspect(&self, id: &str) -> Option<(String, AspectMode)>;
 }
 
@@ -214,7 +215,7 @@ impl OptionsExt for Options {
         }
     }
 
-    fn range(&self, id: &str) -> Option<(String, String)> {
+    fn time_range(&self, id: &str) -> Option<(String, String)> {
         match self.get(id) {
             Some(OptionValue::Range { from, to }) => Some((from.clone(), to.clone())),
             _ => None,

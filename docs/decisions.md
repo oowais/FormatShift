@@ -1,0 +1,55 @@
+# Design Decisions
+
+Deviations from the original build spec, with reasons. The spec is the
+baseline; this file records where implementation reality required a choice.
+
+## Phase 2 — conversion engine
+
+### HEIC/AVIF decode via bundled FFmpeg, not `libheif-rs`
+
+The spec proposed `libheif` (via `libheif-rs`) for HEIC. On Windows that
+means a native libheif build (vcpkg/cmake toolchain), which conflicts with
+the spec's own "spawn binaries, no FFI" robustness goal. FFmpeg's native
+HEIF demuxer (in current git master builds) decodes both HEIC and AVIF, so
+the bundled FFmpeg binary covers it. The pinned Windows build
+(`ffmpeg-2026-12-24-git-2e805fa820-full_build`) was verified to decode
+HEIC and AVIF and to encode AVIF.
+
+Consequence: HEIC/AVIF tools require the bundled FFmpeg (the fetch script
+provides it); a bare system FFmpeg without the HEIF demuxer produces a
+readable error message.
+
+### Lossy WebP encode via bundled FFmpeg
+
+The `image` crate only encodes lossless WebP. Lossy WebP (with the quality
+slider) goes through the bundled FFmpeg's `libwebp` encoder. WebP *decode*
+stays in the pure-Rust `image` crate.
+
+### PDF: original writer + `hayro`, not `printpdf`/`pdfium-render`
+
+- Image → PDF uses a small hand-rolled PDF writer (`tools/pdf.rs`): JPEG
+  passthrough via `/DCTDecode`, other images as zlib-compressed RGB via
+  `/FlateDecode`. No PDF library dependency, full control over output.
+- PDF → image uses `hayro` (pure-Rust PDF rasterizer) instead of
+  `pdfium-render`, which would require bundling a native libpdfium binary.
+
+### HEIC test samples via `heic-rs` (dev-dependency only)
+
+FFmpeg cannot *encode* HEIC (no HEIF muxer for HEVC), so integration tests
+generate HEIC samples with the pure-Rust `heic-rs` encoder, then verify the
+app decodes them with the bundled FFmpeg. `heic-rs` is a dev-dependency
+only; it never ships in the app.
+
+### `ToolKind` extended with `Image` and `Document`
+
+The spec listed five kinds (Ffmpeg, Editor, Metadata, Frames, Upscale).
+Image converters use Rust codecs (not FFmpeg args) and document converters
+use the PDF writer/renderer, so two kinds were added. `OptionSpec::AspectRatio`
+also gained `id`/`label`/`ratios` fields (the spec sketch only had `modes`)
+so option values can be keyed and rendered generically.
+
+### Job engine: plain threads + channels
+
+The spec allowed "tokio or plain threads + channels"; plain `std::thread` +
+`mpsc` was chosen to keep the dependency tree small. Cancellation polls a
+shared flag every 50 ms and kills the child process.

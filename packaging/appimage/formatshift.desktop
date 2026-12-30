@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FormatShift
+GenericName=File Converter
+Comment=Offline audio, video, image and document converter
+Exec=formatshift
+Icon=formatshift
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;Graphics;Utility;
+Keywords=convert;video;audio;image;pdf;offline;

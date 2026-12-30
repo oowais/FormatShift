@@ -1,0 +1,37 @@
+name: AppImage
+
+# Linux packaging: builds FormatShift-<version>-x86_64.AppImage from the
+# release binary plus the pinned bundled binaries. Run manually from the
+# Actions tab, or push a v* tag to produce a release artifact.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  appimage:
+    name: AppImage (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Pinned binaries only: the fetch script verifies SHA256 before use.
+      - name: Fetch pinned FFmpeg + upscaler
+        run: sh binaries/fetch_binaries.sh
+
+      - name: Build AppImage
+        run: sh packaging/build-appimage.sh
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FormatShift-AppImage
+          path: |
+            packaging/out/*.AppImage
+            packaging/out/*.AppImage.sha256

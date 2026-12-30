@@ -31,3 +31,7 @@ rustc-ice-*.txt
 
 # Generated test samples
 /samples/
+
+# Packaging build artifacts
+/packaging/out/
+/.cache/

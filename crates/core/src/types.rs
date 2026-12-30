@@ -1,0 +1,306 @@
+//! Core type definitions for FormatShift.
+//!
+//! Every tool in the app is a declarative [`Tool`] definition; the UI is
+//! generated from these types. See `registry.rs` for the full inventory.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Tool category, used for sidebar grouping and counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    Video,
+    Audio,
+    Image,
+    Documents,
+    Editors,
+    Utils,
+}
+
+impl Category {
+    /// Display order for the sidebar / page sections.
+    pub const ALL: [Category; 6] = [
+        Category::Video,
+        Category::Audio,
+        Category::Image,
+        Category::Documents,
+        Category::Editors,
+        Category::Utils,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Video => "Video",
+            Category::Audio => "Audio",
+            Category::Image => "Image",
+            Category::Documents => "Documents",
+            Category::Editors => "Editors",
+            Category::Utils => "Utils",
+        }
+    }
+}
+
+/// How a tool executes its work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolKind {
+    /// Driven by an FFmpeg argument builder (video/audio converters).
+    Ffmpeg,
+    /// Driven by Rust image codecs (`image`, `libheif`, `resvg`, `psd` crates).
+    Image,
+    /// PDF assembly / rendering (`printpdf` / `pdfium-render`).
+    Document,
+    /// Interactive editor (video editor, audio cropper, image resizer).
+    Editor,
+    /// Metadata inspector / lossless stripper.
+    Metadata,
+    /// Video-to-frames extraction.
+    Frames,
+    /// AI upscale via the realesrgan-ncnn-vulkan binary.
+    Upscale,
+}
+
+/// How an aspect-ratio change is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AspectMode {
+    /// Cut the edges off to fill the target ratio.
+    Crop,
+    /// Fill the frame, blur the overflowing edges.
+    Blur,
+    /// Pad with solid bars (black for video, white for images).
+    Bars,
+}
+
+impl AspectMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            AspectMode::Crop => "Cropped",
+            AspectMode::Blur => "Blurred edges",
+            AspectMode::Bars => "Bars",
+        }
+    }
+}
+
+/// A single option control, rendered by the UI from this definition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OptionSpec {
+    /// Pill segmented control, e.g. Width: 320 / 480 / 720 / Same.
+    Segmented {
+        id: &'static str,
+        label: &'static str,
+        /// (value, label) pairs.
+        choices: &'static [(&'static str, &'static str)],
+        /// Must be one of the choice values.
+        default: &'static str,
+        /// Right-aligned hint text, e.g. "A good balance."
+        hint: Option<&'static str>,
+    },
+    /// From / To time inputs; empty means "whole file".
+    TextRange {
+        id: &'static str,
+        label: &'static str,
+    },
+    Slider {
+        id: &'static str,
+        label: &'static str,
+        min: f64,
+        max: f64,
+        default: f64,
+    },
+    Toggle {
+        id: &'static str,
+        label: &'static str,
+        default: bool,
+    },
+    /// Aspect-ratio picker with a fill mode (cropped / blurred / bars).
+    AspectRatio {
+        id: &'static str,
+        label: &'static str,
+        /// (value, label) pairs, e.g. ("16:9", "16:9").
+        ratios: &'static [(&'static str, &'static str)],
+        modes: &'static [AspectMode],
+        default_ratio: &'static str,
+        default_mode: AspectMode,
+    },
+}
+
+impl OptionSpec {
+    pub fn id(&self) -> &'static str {
+        match self {
+            OptionSpec::Segmented { id, .. }
+            | OptionSpec::TextRange { id, .. }
+            | OptionSpec::Slider { id, .. }
+            | OptionSpec::Toggle { id, .. }
+            | OptionSpec::AspectRatio { id, .. } => id,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            OptionSpec::Segmented { label, .. }
+            | OptionSpec::TextRange { label, .. }
+            | OptionSpec::Slider { label, .. }
+            | OptionSpec::Toggle { label, .. }
+            | OptionSpec::AspectRatio { label, .. } => label,
+        }
+    }
+}
+
+/// A declarative tool definition. The whole app is generated from these.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tool {
+    /// Stable identifier, e.g. "mp4-to-gif".
+    pub id: &'static str,
+    /// e.g. "MP4 → GIF".
+    pub title: &'static str,
+    /// One-line muted description shown on the card.
+    pub description: &'static str,
+    pub category: Category,
+    /// Accepted input extensions, lowercase, no dot.
+    pub input_formats: &'static [&'static str],
+    /// Output extension, or the sentinel `"same"` meaning "keep the input
+    /// format" (editors, privacy cleaner).
+    pub output_format: &'static str,
+    /// Option controls, in display order. Empty = drop file and convert.
+    pub options: &'static [OptionSpec],
+    pub kind: ToolKind,
+    /// Id of the reverse tool, when one exists (e.g. mp4-to-gif ↔ gif-to-mp4).
+    pub reverse: Option<&'static str>,
+}
+
+/// A user-chosen option value, keyed by [`OptionSpec::id`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum OptionValue {
+    Text(String),
+    Choice(String),
+    Number(f64),
+    Bool(bool),
+    /// From / To for [`OptionSpec::TextRange`]; empty string = unset.
+    Range { from: String, to: String },
+    /// Ratio + mode for [`OptionSpec::AspectRatio`].
+    Aspect { ratio: String, mode: AspectMode },
+}
+
+/// All option values for a job, keyed by option id.
+pub type Options = BTreeMap<String, OptionValue>;
+
+/// Helpers for reading option values with the spec default as fallback.
+pub trait OptionsExt {
+    fn choice(&self, id: &str, default: &str) -> String;
+    fn number(&self, id: &str, default: f64) -> f64;
+    fn flag(&self, id: &str, default: bool) -> bool;
+    fn range(&self, id: &str) -> Option<(String, String)>;
+    fn aspect(&self, id: &str) -> Option<(String, AspectMode)>;
+}
+
+impl OptionsExt for Options {
+    fn choice(&self, id: &str, default: &str) -> String {
+        match self.get(id) {
+            Some(OptionValue::Choice(v)) | Some(OptionValue::Text(v)) => v.clone(),
+            _ => default.to_string(),
+        }
+    }
+
+    fn number(&self, id: &str, default: f64) -> f64 {
+        match self.get(id) {
+            Some(OptionValue::Number(v)) => *v,
+            _ => default,
+        }
+    }
+
+    fn flag(&self, id: &str, default: bool) -> bool {
+        match self.get(id) {
+            Some(OptionValue::Bool(v)) => *v,
+            _ => default,
+        }
+    }
+
+    fn range(&self, id: &str) -> Option<(String, String)> {
+        match self.get(id) {
+            Some(OptionValue::Range { from, to }) => Some((from.clone(), to.clone())),
+            _ => None,
+        }
+    }
+
+    fn aspect(&self, id: &str) -> Option<(String, AspectMode)> {
+        match self.get(id) {
+            Some(OptionValue::Aspect { ratio, mode }) => Some((ratio.clone(), *mode)),
+            _ => None,
+        }
+    }
+}
+
+/// Returns the spec default for an option id, if the tool defines one.
+pub fn option_default(tool: &Tool, id: &str) -> Option<OptionValue> {
+    for spec in tool.options {
+        if spec.id() != id {
+            continue;
+        }
+        return Some(match spec {
+            OptionSpec::Segmented { default, .. } => OptionValue::Choice((*default).to_string()),
+            OptionSpec::TextRange { .. } => OptionValue::Range {
+                from: String::new(),
+                to: String::new(),
+            },
+            OptionSpec::Slider { default, .. } => OptionValue::Number(*default),
+            OptionSpec::Toggle { default, .. } => OptionValue::Bool(*default),
+            OptionSpec::AspectRatio {
+                default_ratio,
+                default_mode,
+                ..
+            } => OptionValue::Aspect {
+                ratio: (*default_ratio).to_string(),
+                mode: *default_mode,
+            },
+        });
+    }
+    None
+}
+
+/// Execution state of a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// A single conversion job.
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub id: u64,
+    pub tool_id: String,
+    pub input: PathBuf,
+    pub output: PathBuf,
+    pub options: Options,
+    pub status: JobStatus,
+    /// 0.0 – 1.0.
+    pub progress: f32,
+    /// Readable error message when `status` is `Failed`.
+    pub error: Option<String>,
+}
+
+impl Job {
+    pub fn new(id: u64, tool_id: &str, input: PathBuf, output: PathBuf, options: Options) -> Self {
+        Job {
+            id,
+            tool_id: tool_id.to_string(),
+            input,
+            output,
+            options,
+            status: JobStatus::Queued,
+            progress: 0.0,
+            error: None,
+        }
+    }
+}
+
+/// Progress update emitted by the engine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub job_id: u64,
+    /// 0.0 – 1.0.
+    pub fraction: f32,
+    pub status: JobStatus,
+}

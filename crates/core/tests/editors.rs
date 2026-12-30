@@ -432,13 +432,13 @@ fn image_resizer_aspect_blur_end_to_end() {
 }
 
 #[test]
-fn image_resizer_rejects_ai_upscale_for_now() {
-    let ctx = shared();
-    let options = opts(&[("upscale", choice("2x"))]);
-    let err = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options)
-        .expect_err("upscale should not be wired up yet");
+fn image_resizer_upscale_option_is_wired() {
+    // The AI upscale path itself is tested in tests/upscale.rs (it needs
+    // the bundled binary + models). Here we only check the option is
+    // accepted by the registry and reaches the resizer.
+    let tool = formatshift_core::registry::find_tool("image-resizer").unwrap();
     assert!(
-        err.to_string().contains("upscale"),
-        "unexpected error: {err}"
+        tool.options.iter().any(|o| o.id() == "upscale"),
+        "image-resizer must expose the upscale option"
     );
 }

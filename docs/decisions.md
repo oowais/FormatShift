@@ -103,3 +103,29 @@ Implemented as its own commit after the reviewer added rules to AGENTS.md:
 - **Cancellation everywhere**: image, document, editor, metadata and frames
   jobs check the cancel flag between units of work (pages, frames,
   decode/encode steps), not only FFmpeg jobs.
+
+## Phase 5 — AI upscaler
+
+### Model weights verified across two independent mirrors
+
+The canonical Real-ESRGAN ncnn weights have no official 2026 distribution
+point. The pinned weights were downloaded from two independent mirrors
+(Hugging Face `edgetools/realesrgan` and GitHub
+`hieutbui/realesrgan-ncnn-vulkan`, a preserved copy of the original repo)
+and agreed byte-for-byte; the SHA256 is verified on every fetch. A
+functional test (smooth gradient stays smooth after 2x) guards against
+plausible-but-wrong weights. Full provenance notes in THIRD-PARTY.md.
+
+### Vulkan-only: no CPU fallback
+
+The spec asked for a CPU fallback with a notice when no Vulkan device is
+present. realesrgan-ncnn-vulkan has no CPU mode, so the driver returns a
+readable "needs a Vulkan-capable GPU" error instead. A CPU build could be
+added later if one becomes available.
+
+### Upscale runs last in the image resizer
+
+Order in the image resizer: decode → scale/aspect → AI upscale (2x/4x) →
+encode. The driver sets the child's working directory to the binary's
+folder so the bundled `models/` directory resolves; cancellation kills the
+child and removes partial output.

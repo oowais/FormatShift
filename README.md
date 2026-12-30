@@ -6,9 +6,10 @@ frames, and upscale images with AI — everything runs locally, nothing is
 uploaded, and originals are never modified.
 
 > Status: early development. The tool registry (53 tools), the conversion
-> engine (all 48 format converters), the three editors, the privacy cleaner
-> and video-to-frames are implemented and covered by integration tests.
-> The AI upscaler and the desktop UI are being built phase by phase.
+> engine (all 48 format converters), the three editors, the privacy cleaner,
+> video-to-frames and the AI upscaler (2x/4x, offline via Vulkan) are
+> implemented and covered by integration tests. The desktop UI comes next
+> (Phase 6), then packaging (Phase 7).
 
 ## Build
 

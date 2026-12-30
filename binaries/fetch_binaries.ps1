@@ -34,4 +34,42 @@ Get-ChildItem -Path 'extract' -Filter 'ffprobe.exe' -Recurse |
     Select-Object -First 1 | Copy-Item -Destination './ffprobe.exe'
 
 Remove-Item -Recurse -Force 'extract', $Pkg
+
+# --- AI upscaler: realesrgan-ncnn-vulkan (pinned v0.2.0) ---
+$EsrganBase = 'https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0'
+$EsrganPkg = 'realesrgan-ncnn-vulkan-v0.2.0-windows.zip'
+$EsrganSha = '1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a'
+
+Write-Host "Downloading realesrgan-ncnn-vulkan (pinned v0.2.0)"
+Invoke-WebRequest -Uri "$EsrganBase/$EsrganPkg" -OutFile $EsrganPkg
+$ActualEsrganSha = (Get-FileHash -Algorithm SHA256 $EsrganPkg).Hash.ToLower()
+if ($ActualEsrganSha -ne $EsrganSha) {
+    Write-Error "SHA256 MISMATCH for $EsrganPkg`n  expected: $EsrganSha`n  actual:   $ActualEsrganSha"
+    exit 1
+}
+& 7z x -y "-oesrgan-extract" $EsrganPkg | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Error '7z extraction failed'; exit 1 }
+Get-ChildItem -Path 'esrgan-extract' -Filter 'realesrgan-ncnn-vulkan*' -Recurse -File |
+    Copy-Item -Destination '.'
+Get-ChildItem -Path 'esrgan-extract' -Filter 'vcomp*.dll' -Recurse -File |
+    Copy-Item -Destination '.'
+Remove-Item -Recurse -Force 'esrgan-extract', $EsrganPkg
+
+# --- AI model weights (platform-independent) ---
+# Provenance: mirrors of the canonical Real-ESRGAN ncnn weights; two
+# independent mirrors agreed byte-for-byte at pin time (see THIRD-PARTY.md).
+$ModelsBase = 'https://huggingface.co/edgetools/realesrgan/resolve/main'
+New-Item -ItemType Directory -Force -Path 'models' | Out-Null
+Write-Host 'Downloading AI model weights (pinned)'
+Invoke-WebRequest -Uri "$ModelsBase/realesrgan-x4plus.param" -OutFile 'models/realesrgan-x4plus.param'
+Invoke-WebRequest -Uri "$ModelsBase/realesrgan-x4plus.bin" -OutFile 'models/realesrgan-x4plus.bin'
+$ParamSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.param').Hash.ToLower()
+$BinSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.bin').Hash.ToLower()
+if ($ParamSha -ne '35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86') {
+    Write-Error "SHA256 MISMATCH for models/realesrgan-x4plus.param"; exit 1
+}
+if ($BinSha -ne '713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf') {
+    Write-Error "SHA256 MISMATCH for models/realesrgan-x4plus.bin"; exit 1
+}
+
 Write-Host "Done. FFmpeg binaries are in $(Get-Location)"

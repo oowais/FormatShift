@@ -331,7 +331,7 @@ fn vorbis_q(options: &Options) -> &'static str {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn temp_path(ext: &str) -> PathBuf {
+pub(crate) fn temp_path(ext: &str) -> PathBuf {
     let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
     std::env::temp_dir().join(format!("formatshift-{}-{n}.{ext}", std::process::id()))
 }

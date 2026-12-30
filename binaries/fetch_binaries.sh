@@ -76,4 +76,41 @@ case "$(uname -s)" in
     ;;
 esac
 
+# --- AI upscaler: realesrgan-ncnn-vulkan (pinned v0.2.0, all platforms) ---
+ESRGAN_BASE="https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*|Windows*)
+    ESRGAN_PKG="realesrgan-ncnn-vulkan-v0.2.0-windows.zip"
+    ESRGAN_SHA="1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a"
+    ;;
+  Linux*)
+    ESRGAN_PKG="realesrgan-ncnn-vulkan-v0.2.0-ubuntu.zip"
+    ESRGAN_SHA="d0e8e1cf954f5cde11be4745dd912cc3774bef36f71c5b1cb8f74c4112b6e919"
+    ;;
+  Darwin*)
+    ESRGAN_PKG="realesrgan-ncnn-vulkan-v0.2.0-macos.zip"
+    ESRGAN_SHA="f1cc31f13398126ddec25a186b9e50c7ab3e4f2bc011d0222331b43ce2037d3b"
+    ;;
+esac
+echo "Downloading realesrgan-ncnn-vulkan (pinned v0.2.0)"
+curl -fL --retry 3 -o "$ESRGAN_PKG" "$ESRGAN_BASE/$ESRGAN_PKG"
+verify "$ESRGAN_PKG" "$ESRGAN_SHA"
+7z x -y -oesrgan-extract "$ESRGAN_PKG" >/dev/null
+find esrgan-extract -type f -name 'realesrgan-ncnn-vulkan*' -exec cp {} . \;
+find esrgan-extract -type f -name 'vcomp*.dll' -exec cp {} . \; 2>/dev/null || true
+rm -rf esrgan-extract "$ESRGAN_PKG"
+
+# --- AI model weights (platform-independent) ---
+# Provenance: mirrors of the canonical Real-ESRGAN ncnn weights. At pin
+# time two independent mirrors (Hugging Face "edgetools/realesrgan" and the
+# GitHub repo "hieutbui/realesrgan-ncnn-vulkan") agreed byte-for-byte; the
+# SHA256 below is verified on every fetch. See ../THIRD-PARTY.md.
+MODELS_BASE="https://huggingface.co/edgetools/realesrgan/resolve/main"
+mkdir -p models
+echo "Downloading AI model weights (pinned)"
+curl -fL --retry 3 -o models/realesrgan-x4plus.param "$MODELS_BASE/realesrgan-x4plus.param"
+curl -fL --retry 3 -o models/realesrgan-x4plus.bin "$MODELS_BASE/realesrgan-x4plus.bin"
+verify models/realesrgan-x4plus.param "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86"
+verify models/realesrgan-x4plus.bin "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf"
+
 echo "Done. FFmpeg binaries are in $(pwd)"

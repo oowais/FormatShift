@@ -225,11 +225,6 @@ pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
     let input = &job.input;
     let output = &job.output;
     let upscale = options.choice("upscale", "none");
-    if upscale != "none" {
-        return Err(Error::Unsupported(
-            "AI upscale is not wired up yet (arrives with the upscaler phase)".into(),
-        ));
-    }
 
     check_cancel(cancel)?;
     let img = convert::decode_image(input, None)?;
@@ -272,7 +267,37 @@ pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
     }
     check_cancel(cancel)?;
 
+    // AI upscale (2x/4x) runs last, on the resized/framed image.
+    if upscale != "none" {
+        let scale: u32 = if upscale == "4x" { 4 } else { 2 };
+        out = apply_ai_upscale(&out, scale, cancel)?;
+    }
+    check_cancel(cancel)?;
+
     convert::encode_image_by_ext(&out, output, options.number("quality", 90.0))
+}
+
+/// Run the realesrgan-ncnn-vulkan driver on an in-memory image via
+/// temporary PNG files.
+fn apply_ai_upscale(img: &RgbaImage, scale: u32, cancel: &AtomicBool) -> Result<RgbaImage> {
+    let tmp_in = convert::temp_path("png");
+    let tmp_out = convert::temp_path("png");
+    let result = (|| {
+        convert::encode_png(img, &tmp_in)?;
+        crate::tools::upscale::upscale(
+            &tmp_in,
+            &tmp_out,
+            scale,
+            crate::tools::upscale::DEFAULT_MODEL,
+            cancel,
+        )?;
+        image::open(&tmp_out)
+            .map(|i| i.to_rgba8())
+            .map_err(|e| Error::Decode(format!("upscaled image: {e}")))
+    })();
+    let _ = std::fs::remove_file(&tmp_in);
+    let _ = std::fs::remove_file(&tmp_out);
+    result
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<()> {

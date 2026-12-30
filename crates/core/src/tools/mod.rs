@@ -5,3 +5,4 @@ pub mod editors;
 pub mod frames;
 pub mod metadata;
 pub mod pdf;
+pub mod upscale;

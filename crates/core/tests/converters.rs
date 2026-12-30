@@ -636,3 +636,37 @@ fn compatible_conversions_remux_without_reencoding() {
         "incompatible codecs must be re-encoded"
     );
 }
+
+#[test]
+fn remux_with_subtitles_drops_subs_and_keeps_av() {
+    let ctx = shared();
+    // MKV with h264 + aac + subrip subtitles. The old bare `-c copy` remux
+    // let default stream selection carry the subrip stream into the MP4,
+    // where the muxer rejects it; the job failed outright.
+    let srt = ctx.path("subs.srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,500\nhello\n").unwrap();
+    let mkv = ctx.path("video_subs.mkv");
+    ctx.run_ffmpeg(&[
+        "-y",
+        "-i", "@video.mp4",
+        "-i", "@subs.srt",
+        "-map", "0:v", "-map", "0:a", "-map", "1",
+        "-c:v", "copy", "-c:a", "copy", "-c:s", "srt",
+        "@video_subs.mkv",
+    ]);
+
+    let out = run_tool(ctx, "mkv-to-mp4", &mkv, Options::new()).expect("conversion");
+    let codecs = ctx.probe_codecs(&out);
+    assert!(codecs.contains("h264"), "video missing: {codecs}");
+    assert!(codecs.contains("aac"), "audio missing: {codecs}");
+    assert!(
+        !codecs.contains("subrip"),
+        "subtitles must be dropped, not muxed into MP4: {codecs}"
+    );
+    // The fast path still applies: this was a remux, not a re-encode.
+    assert_eq!(
+        video_stream_md5(ctx, &mkv),
+        video_stream_md5(ctx, &out),
+        "expected a stream copy, got a re-encode"
+    );
+}

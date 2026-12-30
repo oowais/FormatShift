@@ -22,12 +22,20 @@ pub struct FfmpegBin {
     pub ffprobe: PathBuf,
 }
 
+/// One probed stream (codec type + name), in file order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamCodec {
+    pub codec_type: String,
+    pub codec_name: String,
+}
+
 /// Stream parameters probed from an input file (used by editors and for
 /// remux-before-re-encode planning).
 #[derive(Debug, Clone, Default)]
 pub struct StreamInfo {
-    pub video_codec: Option<String>,
-    pub audio_codec: Option<String>,
+    /// Every stream in the file, in order. This is the single source of
+    /// truth for remux planning — do not re-derive it from summaries.
+    pub streams: Vec<StreamCodec>,
     pub width: u32,
     pub height: u32,
     pub duration: f64,
@@ -151,7 +159,8 @@ pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
     };
     // Key=value lines, grouped per stream: codec_name and codec_type arrive
     // in stream-dict order, so track the pending codec name and which stream
-    // type the dimension lines belong to.
+    // type the dimension lines belong to. Every stream is recorded, not
+    // just the first of each type — remux planning needs the full list.
     let mut pending_codec: Option<String> = None;
     let mut current_is_video = false;
     for line in text.lines() {
@@ -162,14 +171,10 @@ pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
             "codec_name" => pending_codec = Some(value.to_string()),
             "codec_type" => {
                 current_is_video = value == "video";
-                let codec = pending_codec.take();
-                if current_is_video {
-                    if info.video_codec.is_none() {
-                        info.video_codec = codec;
-                    }
-                } else if value == "audio" && info.audio_codec.is_none() {
-                    info.audio_codec = codec;
-                }
+                info.streams.push(StreamCodec {
+                    codec_type: value.to_string(),
+                    codec_name: pending_codec.take().unwrap_or_default(),
+                });
             }
             "width" if current_is_video && info.width == 0 => {
                 info.width = value.parse().unwrap_or(0);

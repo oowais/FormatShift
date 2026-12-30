@@ -209,6 +209,9 @@ pub fn build_ffmpeg_args(
     // container.
     if input_is_video_container(tool) {
         args.extend(["-map_metadata".into(), "-1".into()]);
+        // Never let default stream selection pull subtitle/data streams
+        // into the output (e.g. SRT subs would fail the MP4 muxer).
+        args.extend(["-sn".into(), "-dn".into()]);
     }
 
     args.push(out_s);
@@ -220,44 +223,74 @@ pub fn build_ffmpeg_args(
 /// Only video container-to-container tools are considered; audio tools
 /// always change codec, and `mp4-to-avi` deliberately re-encodes to legacy
 /// codecs even when the input would fit the container.
+///
+/// Every stream the remux maps (all video + all audio) must fit the target
+/// container. Subtitle/data/attachment streams are dropped explicitly by
+/// the remux args (explicit maps + `-sn -dn`), so they never block a remux.
 pub fn plan_remux(tool: &Tool, streams: &StreamInfo) -> bool {
     if tool.category != Category::Video || tool.id == "mp4-to-avi" {
         return false;
     }
-    let Some(vcodec) = streams.video_codec.as_deref() else {
-        return false;
-    };
-    let video_ok = match tool.output_format {
-        "mp4" | "mov" => matches!(vcodec, "h264" | "hevc" | "mpeg4"),
+    let mut saw_video = false;
+    for stream in &streams.streams {
+        let fits = match stream.codec_type.as_str() {
+            "video" => {
+                saw_video = true;
+                video_codec_fits(tool.output_format, &stream.codec_name)
+            }
+            "audio" => audio_codec_fits(tool.output_format, &stream.codec_name),
+            _ => true,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    saw_video
+}
+
+fn video_codec_fits(output_format: &str, codec: &str) -> bool {
+    match output_format {
+        "mp4" | "mov" => matches!(codec, "h264" | "hevc" | "mpeg4"),
         "mkv" => matches!(
-            vcodec,
+            codec,
             "h264" | "hevc" | "vp8" | "vp9" | "av1" | "mpeg4" | "mpeg2video"
         ),
-        "avi" => matches!(vcodec, "mpeg4" | "h264" | "mjpeg"),
-        "webm" => matches!(vcodec, "vp8" | "vp9" | "av1"),
+        "avi" => matches!(codec, "mpeg4" | "h264" | "mjpeg"),
+        "webm" => matches!(codec, "vp8" | "vp9" | "av1"),
         _ => false,
-    };
-    if !video_ok {
-        return false;
     }
-    match streams.audio_codec.as_deref() {
-        None => true,
-        Some(a) => match tool.output_format {
-            "mp4" | "mov" => matches!(a, "aac" | "alac"),
-            "mkv" => matches!(
-                a,
-                "aac" | "mp3" | "opus" | "vorbis" | "flac" | "ac3" | "pcm_s16le"
-            ),
-            "avi" => matches!(a, "mp3" | "pcm_s16le" | "ac3"),
-            "webm" => matches!(a, "opus" | "vorbis"),
-            _ => false,
-        },
+}
+
+fn audio_codec_fits(output_format: &str, codec: &str) -> bool {
+    match output_format {
+        "mp4" | "mov" => matches!(codec, "aac" | "alac"),
+        "mkv" => matches!(
+            codec,
+            "aac" | "mp3" | "opus" | "vorbis" | "flac" | "ac3" | "pcm_s16le"
+        ),
+        "avi" => matches!(codec, "mp3" | "pcm_s16le" | "ac3"),
+        "webm" => matches!(codec, "opus" | "vorbis"),
+        _ => false,
     }
 }
 
 /// Argument list for a stream copy: same codecs, new container.
 fn remux_args(tool: &Tool, in_s: &str, out_s: &str) -> Vec<String> {
-    let mut args = vec!["-i".into(), in_s.to_string(), "-c".into(), "copy".into()];
+    // Explicit maps keep every video and audio stream and drop subtitle
+    // and data streams: default selection would otherwise try to carry
+    // e.g. subrip subtitles into an MP4 and fail the muxer.
+    let mut args = vec![
+        "-i".into(),
+        in_s.to_string(),
+        "-map".into(),
+        "0:v?".into(),
+        "-map".into(),
+        "0:a?".into(),
+        "-sn".into(),
+        "-dn".into(),
+        "-c".into(),
+        "copy".into(),
+    ];
     if tool.output_format == "mp4" || tool.output_format == "mov" {
         args.extend(["-movflags".into(), "+faststart".into()]);
     }

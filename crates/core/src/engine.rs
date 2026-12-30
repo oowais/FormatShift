@@ -216,6 +216,9 @@ fn run_job(
             // Remux before re-encode: probe the input so the argument
             // builder can stream-copy when the codecs fit the target.
             let streams = ffmpeg::probe_streams(&bin.ffprobe, &job.input).ok();
+            let remux_planned = streams
+                .as_ref()
+                .is_some_and(|s| convert::plan_remux(tool, s));
             let args = convert::build_ffmpeg_args(
                 tool,
                 &job.input,
@@ -223,7 +226,23 @@ fn run_job(
                 &job.options,
                 streams.as_ref(),
             )?;
-            run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+            match run_ffmpeg_argv(job, cancel, event_tx, bin, args) {
+                // A remux can still fail at runtime for reasons probing
+                // cannot see; retry once with the re-encode plan before
+                // surfacing the error.
+                Err(Error::FfmpegFailed(_)) if remux_planned && !cancel.load(Ordering::SeqCst) => {
+                    cleanup_output(&job.output);
+                    let args = convert::build_ffmpeg_args(
+                        tool,
+                        &job.input,
+                        &job.output,
+                        &job.options,
+                        None,
+                    )?;
+                    run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+                }
+                other => other,
+            }
         }
         ToolKind::Image => convert::run_image_tool(tool, job, cancel),
         ToolKind::Document => convert::run_document_tool(tool, job, cancel),

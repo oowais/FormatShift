@@ -1,7 +1,7 @@
 //! Argument-builder tests: assert the exact FFmpeg arguments per tool and
 //! option combination.
 
-use formatshift_core::ffmpeg::StreamInfo;
+use formatshift_core::ffmpeg::{StreamCodec, StreamInfo};
 use formatshift_core::registry::{find_tool, tools};
 use formatshift_core::tools::convert::{build_ffmpeg_args, plan_remux};
 use formatshift_core::types::{OptionValue, Options, ToolKind};
@@ -31,9 +31,36 @@ fn args_for(tool_id: &str, options: Options) -> Vec<String> {
 }
 
 fn streams(video: Option<&str>, audio: Option<&str>) -> StreamInfo {
+    let mut all = Vec::new();
+    if let Some(v) = video {
+        all.push(StreamCodec {
+            codec_type: "video".into(),
+            codec_name: v.into(),
+        });
+    }
+    if let Some(a) = audio {
+        all.push(StreamCodec {
+            codec_type: "audio".into(),
+            codec_name: a.into(),
+        });
+    }
     StreamInfo {
-        video_codec: video.map(|s| s.to_string()),
-        audio_codec: audio.map(|s| s.to_string()),
+        streams: all,
+        width: 128,
+        height: 96,
+        duration: 1.0,
+    }
+}
+
+fn multi_streams(kinds: &[(&str, &str)]) -> StreamInfo {
+    StreamInfo {
+        streams: kinds
+            .iter()
+            .map(|(t, c)| StreamCodec {
+                codec_type: t.to_string(),
+                codec_name: c.to_string(),
+            })
+            .collect(),
         width: 128,
         height: 96,
         duration: 1.0,
@@ -264,5 +291,58 @@ fn remux_args_are_stream_copy() {
     assert_pair(&args, "-c", "copy");
     assert_pair(&args, "-movflags", "+faststart");
     assert_pair(&args, "-map_metadata", "-1");
+    // Explicit maps: all A/V streams kept, subs/data dropped.
+    assert_pair(&args, "-map", "0:v?");
+    assert_pair(&args, "-map", "0:a?");
+    assert!(args.iter().any(|a| a == "-sn"), "subs dropped: {args:?}");
+    assert!(args.iter().any(|a| a == "-dn"), "data dropped: {args:?}");
     assert!(!args.iter().any(|a| a == "libx264"), "no re-encode: {args:?}");
+}
+
+#[test]
+fn remux_checks_every_stream_and_ignores_subtitles() {
+    let mkv_to_mp4 = find_tool("mkv-to-mp4").unwrap();
+
+    // h264 + aac + subrip: subtitles are dropped by the explicit maps, so
+    // the remux is still planned (and succeeds at runtime).
+    let with_subs = multi_streams(&[
+        ("video", "h264"),
+        ("audio", "aac"),
+        ("subtitle", "subrip"),
+    ]);
+    assert!(plan_remux(mkv_to_mp4, &with_subs));
+
+    // A second, container-incompatible audio track blocks the remux: every
+    // mapped stream must fit the target, not just the first one probed.
+    let two_audio = multi_streams(&[
+        ("video", "h264"),
+        ("audio", "aac"),
+        ("audio", "dts"),
+    ]);
+    assert!(!plan_remux(mkv_to_mp4, &two_audio));
+
+    // A second, incompatible video track blocks it too.
+    let two_video = multi_streams(&[
+        ("video", "h264"),
+        ("video", "vp9"),
+        ("audio", "aac"),
+    ]);
+    assert!(!plan_remux(mkv_to_mp4, &two_video));
+
+    // No video stream at all: never a remux.
+    let audio_only = multi_streams(&[("audio", "aac")]);
+    assert!(!plan_remux(mkv_to_mp4, &audio_only));
+}
+
+#[test]
+fn reencode_args_drop_subtitle_and_data_streams() {
+    // Re-encode paths must not let default stream selection pull e.g. SRT
+    // subtitles into an MP4 output either.
+    let args = args_for("mkv-to-mp4", Options::new());
+    assert!(args.iter().any(|a| a == "-sn"), "subs dropped: {args:?}");
+    assert!(args.iter().any(|a| a == "-dn"), "data dropped: {args:?}");
+
+    // Audio-only targets are unaffected.
+    let mp3 = args_for("wav-to-mp3", Options::new());
+    assert!(!mp3.iter().any(|a| a == "-sn"), "no -sn for audio: {mp3:?}");
 }

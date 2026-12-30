@@ -42,8 +42,16 @@ fn aspect(ratio: &str, mode: AspectMode) -> OptionValue {
 
 fn info() -> StreamInfo {
     StreamInfo {
-        video_codec: Some("h264".to_string()),
-        audio_codec: Some("aac".to_string()),
+        streams: vec![
+            ffmpeg::StreamCodec {
+                codec_type: "video".to_string(),
+                codec_name: "h264".to_string(),
+            },
+            ffmpeg::StreamCodec {
+                codec_type: "audio".to_string(),
+                codec_name: "aac".to_string(),
+            },
+        ],
         width: 128,
         height: 96,
         duration: 1.0,

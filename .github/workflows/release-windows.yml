@@ -1,99 +1,87 @@
 name: Windows release
 
-# Builds an installable Windows release: an NSIS installer plus a portable
-# ZIP, each with a SHA256 sidecar.
-#
-# Triggers:
-# - v* tag push: builds AND publishes the files as assets on the matching
-#   GitHub Release (what appears in the repo's Releases section).
-# - workflow_dispatch (Actions tab): builds and uploads run artifacts only.
-#
-# The installer is currently UNSIGNED — Windows SmartScreen will warn on
-# first run (More info -> Run anyway); code signing is a Phase 7 item
-# (see packaging/README.md).
 on:
   workflow_dispatch:
   push:
     tags:
-      - 'v*'
+      - "v*"
 
 permissions:
   contents: write
 
 jobs:
   windows:
-    name: Windows installer (windows-latest)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # changelog generation needs tag history
+          fetch-depth: 0 # full history for the changelog generator
 
-      - name: Install Rust (stable)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Rust stable
+        run: rustup update stable && rustup default stable
 
       - uses: Swatinem/rust-cache@v2
 
-      # Pinned binaries only: the fetch script verifies SHA256 before use.
-      - name: Fetch pinned FFmpeg + upscaler
+      - name: Fetch pinned binaries (FFmpeg, realesrgan)
         shell: pwsh
-        run: ./binaries/fetch_binaries.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File binaries\fetch_binaries.ps1 -Windows
+          if ($LASTEXITCODE -ne 0) { throw "fetch_binaries.ps1 failed" }
 
       - name: Build release binary
         run: cargo build --release -p formatshift-app
 
-      - name: Install NSIS
+      - name: Install vpk (pinned Velopack CLI)
         shell: pwsh
         run: |
-          choco install nsis -y
-          # Each step is a fresh process: the machine PATH update from
-          # chocolatey does not reach later steps, so add it explicitly.
-          echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
+          $ErrorActionPreference = 'Stop'
+          $vpkVersion = '1.3.39-g8d2844f'
+          $vpkSha = '8077858d9524fb308f0c72ad447aede1c29f23ea885eccfa67acb94988032ab6'
+          $pkg = "$env:RUNNER_TEMP\vpk.$vpkVersion.nupkg"
+          Invoke-WebRequest -Uri "https://github.com/velopack/velopack/releases/download/$vpkVersion/vpk.$vpkVersion.nupkg" -OutFile $pkg
+          $actual = (Get-FileHash -Algorithm SHA256 $pkg).Hash.ToLower()
+          if ($actual -ne $vpkSha) { throw "SHA256 MISMATCH for vpk nupkg: $actual" }
+          dotnet tool install --global vpk --add-source $env:RUNNER_TEMP --version $vpkVersion
+          if ($LASTEXITCODE -ne 0) { throw "dotnet tool install vpk failed" }
+          echo "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
 
-      - name: Build installer + portable ZIP
+      - name: Generate changelog
+        shell: pwsh
+        run: |
+          python packaging/generate-changelog.py --to HEAD --title "FormatShift ${{ github.ref_name }}" --prepend packaging/release-notes-header.md --output packaging/out/CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw "changelog generation failed" }
+
+      - name: Pack with Velopack
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
-          $root = (Get-Location).Path
-          New-Item -ItemType Directory -Force packaging\out | Out-Null
-
-          makensis /DVERSION=$version /DROOT=$root packaging\nsis\formatshift.nsi
-          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
-
-          # Portable ZIP: same layout as the installer, no admin needed.
-          # Documented as a manual-update build (see issue #12).
-          $stage = "packaging\out\portable-stage"
+          $stage = "$env:RUNNER_TEMP\velopack-stage"
           New-Item -ItemType Directory -Force "$stage\binaries\models" | Out-Null
           Copy-Item target\release\formatshift.exe $stage\
           Copy-Item binaries\ffmpeg.exe, binaries\ffprobe.exe, binaries\realesrgan-ncnn-vulkan.exe "$stage\binaries\"
           Copy-Item binaries\vcomp140.dll "$stage\binaries\" -ErrorAction SilentlyContinue
           Copy-Item binaries\models\* "$stage\binaries\models\"
           Copy-Item LICENSE, THIRD-PARTY.md, README.md $stage\
-          Compress-Archive -Path "$stage\*" -DestinationPath "packaging\out\FormatShift-$version-portable-win-x86_64.zip" -Force
-          Remove-Item -Recurse -Force $stage
+          New-Item -ItemType Directory -Force packaging\out | Out-Null
+          vpk --yes --skip-updates pack --packId FormatShift --packVersion $version --packDir $stage --mainExe formatshift.exe --packTitle "FormatShift" --packAuthors "FormatShift contributors" --outputDir packaging\out --icon packaging\appimage\formatshift.ico --splashImage packaging\appimage\formatshift.png --splashProgressColor "#7C3AED" --releaseNotes packaging\out\CHANGELOG.md --skipVeloAppCheck
+          if ($LASTEXITCODE -ne 0) { throw "vpk pack failed" }
 
       - name: SHA256 sidecars
         shell: pwsh
         run: |
-          Get-ChildItem packaging\out\ | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$hash  $($_.Name)" | Out-File "packaging\out\$($_.Name).sha256" -Encoding ascii
+          Get-ChildItem packaging\out -File | Where-Object { $_.Extension -in '.exe', '.zip', '.nupkg' } | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            Set-Content -Path ($_.FullName + '.sha256') -Value "$hash  $($_.Name)" -Encoding ascii
           }
 
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: FormatShift-Windows
-          path: packaging\out\*
+          name: formatshift-windows-${{ github.ref_name }}
+          path: packaging/out/*
 
-      # Tag builds also publish to the repo's Releases section.
-      # Re-running the same tag fails on duplicate asset names; delete the
-      # old assets first if you need to rebuild a release.
-      - name: Generate changelog
-        run: python packaging/generate-changelog.py --to HEAD --title "FormatShift ${{ github.ref_name }}" --output packaging/out/CHANGELOG.md
-
-      - name: Publish to GitHub Releases
+      - name: Publish to GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:

@@ -98,13 +98,33 @@ def verify_png(data):
     assert len(raw) == SIZE * (1 + SIZE * 4), "bad raw size"
 
 
+def encode_ico(png_data):
+    """ICO container with a single 256x256 PNG-compressed entry (Vista+)."""
+    header = struct.pack("<HHH", 0, 1, 1)  # reserved, type=icon, count=1
+    entry = struct.pack(
+        "<BBBBHHII",
+        0,  # width byte: 0 means 256
+        0,  # height byte: 0 means 256
+        0,  # palette colors
+        0,  # reserved
+        1,  # planes
+        32,  # bits per pixel
+        len(png_data),
+        6 + 16,  # data offset: header + one entry
+    )
+    return header + entry + png_data
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "packaging/appimage/formatshift.png"
     data = encode_png(build_pixels())
     verify_png(data)
     with open(out, "wb") as f:
         f.write(data)
-    print(f"wrote {out} ({len(data)} bytes, verified)")
+    ico_out = out.rsplit(".", 1)[0] + ".ico"
+    with open(ico_out, "wb") as f:
+        f.write(encode_ico(data))
+    print(f"wrote {out} and {ico_out} ({len(data)} bytes png, verified)")
 
 
 if __name__ == "__main__":

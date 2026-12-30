@@ -119,6 +119,8 @@ def main():
     parser.add_argument("--from", dest="from_ref", default=None)
     parser.add_argument("--to", dest="to_ref", default="HEAD")
     parser.add_argument("--title", default=None)
+    parser.add_argument("--prepend", default=None,
+                        help="markdown file prepended to the notes (e.g. install instructions)")
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
 
@@ -132,6 +134,9 @@ def main():
         sys.exit(1)
 
     notes = render(args.title, commits)
+    if args.prepend:
+        with open(args.prepend, encoding="utf-8") as f:
+            notes = f.read().rstrip() + "\n\n---\n\n" + notes
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
             f.write(notes)

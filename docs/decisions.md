@@ -141,3 +141,22 @@ accounts are permitted. The framework evaluation and recommendation
 amended with maintainer approval on 2026-12-30 to "Offline tools +
 built-in update" (conversion/editing offline; only the optional,
 disable-able update check may use the network; no telemetry).
+
+## Phase 7 — Windows installer: Velopack, not NSIS
+
+The first Windows release used NSIS; the maintainer rejected its
+old-style wizard UI. Velopack was chosen instead: one-click per-user
+install (no admin prompt, `%LocalAppData%\FormatShift\current`), modern
+splash screen, shortcuts, and — important for issue #12 — a built-in
+update feed (`releases.win.json` + `.nupkg` packages) attached to each
+GitHub release. Velopack likely **absorbs the updater role** that the
+#12 spike assigned to WinSparkle; revisit `docs/update-spike.md` when
+implementing #12 and prefer the Velopack updater API if it fits.
+
+Distribution caveat: with GitHub Releases, users must download **both**
+`Setup.exe` and the `.nupkg` into the same folder before running Setup.
+Install instructions to that effect are prepended to every release body
+(`packaging/release-notes-header.md`). The vpk CLI is pinned
+(1.3.39-g8d2844f) and SHA256-verified in the workflow, per the repo's
+pinned-binaries rule. `vpk pack --skipVeloAppCheck` is required because
+FormatShift is a plain Rust app without the VelopackApp builder.

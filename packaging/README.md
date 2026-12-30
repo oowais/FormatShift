@@ -5,7 +5,7 @@
 - **GitHub Releases come from tags.** Pushing a `v*` tag (matching the
   workspace `version` in `Cargo.toml`) triggers both release workflows,
   which build and attach their files as assets on that tag's release:
-  Windows Setup.exe + portable ZIP (+ SHA256 sidecars) and the Linux
+  Windows Setup.exe + .nupkg + portable ZIP (+ SHA256 sidecars) and the Linux
   AppImage (+ SHA256). To cut a release: bump `version`, commit, then
   `git tag v<version> && git push origin v<version>`.
 - **Manual dispatch** (`workflow_dispatch`, Actions tab) builds and
@@ -18,7 +18,10 @@
   into sections with short hashes. Both release workflows run it and pass
   the result as the release body (`body_path`); run it manually with
   `python packaging/generate-changelog.py --to <tag>` (needs full git
-  history — CI checks out with `fetch-depth: 0`).
+  history — CI checks out with `fetch-depth: 0`). Both workflows pass
+  `--prepend packaging/release-notes-header.md`, which puts install
+  instructions (incl. the Windows two-file download) at the top of every
+  release body.
 
 ## Linux AppImage (issue #13)
 
@@ -43,20 +46,33 @@ packaged binary is currently the Phase 1–5 console stub. The AppImage
 automatically packages the real desktop app once Phase 6 lands; until
 then the artifact is a pipeline proof, not a end-user deliverable.
 
-## Windows installer + portable ZIP
+## Windows installer (Velopack)
 
 `.github/workflows/release-windows.yml` (manual dispatch or `v*` tags)
-builds two artifacts on windows-latest:
+builds on windows-latest with [Velopack](https://velopack.io) — pinned
+CLI `vpk` 1.3.39-g8d2844f, SHA256-verified before `dotnet tool install`:
 
-- `FormatShift-<version>-Setup.exe` — NSIS installer (admin, installs to
-  `Program Files\FormatShift` with `binaries\` next to the exe, Start Menu
-  shortcuts, uninstaller + Add/Remove Programs entry). NSIS is installed
-  via chocolatey on the runner; the script lives in `nsis/formatshift.nsi`.
-- `FormatShift-<version>-portable-win-x86_64.zip` — same layout, no admin
-  needed. Per issue #12 this is a **manual-update build** until an updater
-  is integrated.
+- `FormatShift-<version>-Setup.exe` — one-click bootstrapper with splash
+  screen; installs **per-user, no admin prompt** to
+  `%LocalAppData%\FormatShift\current`, adds Desktop + Start Menu
+  shortcuts and an uninstaller. The app exe + `binaries\` (FFmpeg,
+  realesrgan, models) live under `current\`, so runtime binary discovery
+  is unchanged.
+- `FormatShift-<version>-full.nupkg` — the payload package. **Users must
+  download BOTH the Setup.exe and the .nupkg into the same folder**, then
+  run the Setup.exe (Velopack's GitHub-Releases distribution model).
+- `FormatShift-<version>-portable.zip` — Velopack's portable bundle
+  (replaces the old hand-rolled ZIP step).
 
-Both get SHA256 sidecars. **The installer is currently unsigned**:
-SmartScreen will warn on first run (More info → Run anyway). Code signing
-is a Phase 7 item; signing keys must live in CI secrets/offline storage,
-never in the repo.
+All get SHA256 sidecars. Velopack also emits an update feed
+(`releases.win.json`) attached to the release — that plus the .nupkg is
+what the built-in updater (issue #12) will consume; Velopack likely
+absorbs the updater role (see `docs/decisions.md`).
+
+The installer is currently **unsigned**: SmartScreen will warn on first
+run (More info → Run anyway). Code signing is a Phase 7 item; signing
+keys must live in CI secrets/offline storage, never in the repo.
+
+NSIS was tried first and retired (old-style wizard UI); its script was
+removed. `vpk pack` runs with `--skipVeloAppCheck` because FormatShift
+is a plain Rust app (no VelopackApp builder in `main`).

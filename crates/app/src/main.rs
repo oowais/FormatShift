@@ -2,17 +2,18 @@
 // Debug builds keep the console so the --tools printer works in a terminal.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! FormatShift desktop app — Phase 6 GPUI view layer (spike).
+//! FormatShift desktop app — Phase 6 GPUI view layer, hosted in GPUI
+//! Kit's Root (issue #20 item 10).
 //!
 //! The view renders `formatshift_appmodel::AppModel` (the swappable-UI
 //! seam, see docs/architecture.md): all state lives in the model, this
 //! crate only draws it and forwards intent. Replacing GPUI means
 //! replacing `ui/`, nothing else.
 //!
-//! Spike scope: three-pane layout (sidebar / tool grid / detail panel)
-//! generated from the registry via the model, with working category
-//! filtering and tool selection. Search text input, file picking and
-//! job submission wiring are the next iterations.
+//! The Kit facade re-exports the same gpui 0.3.0 runtime, so every
+//! existing `gpui::` import in ui/ keeps working unchanged;
+//! `gpui_kit::open_window` wraps AppView in Kit's Root, which hosts
+//! dialogs, sheets and notifications.
 
 mod ui;
 
@@ -70,41 +71,47 @@ fn main() {
         return;
     }
 
-    gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                // Issue #20 item 1: minimum window 1024x700.
-                window_min_size: Some(size(px(1024.), px(700.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("FormatShift".into()),
+    // Issue #20 item 10: host the app in GPUI Kit's Root. Same gpui
+    // 0.3.0 runtime throughout — only the entry point changes.
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx: &mut App| {
+            gpui_kit::init(cx);
+            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // Issue #20 item 1: minimum window 1024x700.
+                    window_min_size: Some(size(px(1024.), px(700.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("FormatShift".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |_, cx| {
-                cx.new(|cx| {
-                    // Issue #20 item 7: restore persisted UI prefs.
-                    let prefs = formatshift_appmodel::load_ui_prefs();
-                    AppView {
-                        model: AppModel::new(),
-                        theme_mode: match prefs.theme {
-                            ThemePref::Dark => ui::theme::ThemeMode::Dark,
-                            ThemePref::Light => ui::theme::ThemeMode::Light,
-                        },
-                        sidebar_collapsed: prefs.sidebar_collapsed,
-                        nav_focus: 0,
-                        nav_focus_visible: false,
-                        nav_focus_handle: cx.focus_handle(),
-                        inspector_width: prefs.inspector_width,
-                    }
-                })
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|cx| {
+                        // Issue #20 item 7: restore persisted UI prefs.
+                        let prefs = formatshift_appmodel::load_ui_prefs();
+                        AppView {
+                            model: AppModel::new(),
+                            theme_mode: match prefs.theme {
+                                ThemePref::Dark => ui::theme::ThemeMode::Dark,
+                                ThemePref::Light => ui::theme::ThemeMode::Light,
+                            },
+                            sidebar_collapsed: prefs.sidebar_collapsed,
+                            nav_focus: 0,
+                            nav_focus_visible: false,
+                            nav_focus_handle: cx.focus_handle(),
+                            inspector_width: prefs.inspector_width,
+                        }
+                    })
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }
 
 /// Print the full tool tree generated from the registry (phase 1 debug

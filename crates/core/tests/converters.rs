@@ -670,3 +670,55 @@ fn remux_with_subtitles_drops_subs_and_keeps_av() {
         "expected a stream copy, got a re-encode"
     );
 }
+
+#[test]
+fn image_to_pdf_combines_multiple_inputs_into_one_document() {
+    let ctx = shared();
+    // Three photos go in as ONE multi-input job and come out as a single
+    // 3-page PDF — previously every job wrote a one-page PDF, so selecting
+    // ten photos produced ten PDFs instead of one combined document.
+    let inputs: Vec<PathBuf> = (0..3u32)
+        .map(|i| {
+            let path = ctx.path(&format!("multi-{i}.jpg"));
+            image::DynamicImage::ImageRgba8(gradient_image(48 + i * 16, 32))
+                .to_rgb8()
+                .save(&path)
+                .expect("save jpg");
+            path
+        })
+        .collect();
+
+    let out_dir = ctx.dir.join(format!(
+        "out-{}-{}",
+        std::process::id(),
+        OUT_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let (engine, events) = Engine::new(1);
+    let job_id = engine
+        .submit_multi("jpg-to-pdf", &inputs, Options::new(), Some(&out_dir))
+        .expect("submit multi");
+    let out = wait_for_job(&events, job_id).expect("combined pdf job");
+    engine.shutdown();
+
+    let data = std::fs::read(&out).expect("read pdf");
+    let doc = hayro::hayro_syntax::Pdf::new(data).expect("valid PDF");
+    assert_eq!(doc.pages().len(), 3, "one page per input image");
+
+    // A single-input job still produces a one-page PDF.
+    let out_dir2 = ctx.dir.join(format!(
+        "out-{}-{}",
+        std::process::id(),
+        OUT_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&out_dir2).unwrap();
+    let (engine2, events2) = Engine::new(1);
+    let job_id2 = engine2
+        .submit("jpg-to-pdf", &inputs[0], Options::new(), Some(&out_dir2))
+        .expect("submit single");
+    let out2 = wait_for_job(&events2, job_id2).expect("single pdf job");
+    engine2.shutdown();
+    let data2 = std::fs::read(&out2).expect("read pdf");
+    let doc2 = hayro::hayro_syntax::Pdf::new(data2).expect("valid PDF");
+    assert_eq!(doc2.pages().len(), 1, "single input stays one page");
+}

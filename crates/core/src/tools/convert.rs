@@ -663,14 +663,19 @@ pub fn run_document_tool(tool: &Tool, job: &Job, cancel: &AtomicBool) -> Result<
                 "letter" => PageSize::Letter,
                 _ => PageSize::Fit,
             };
+            // A job can carry several images: they combine into one
+            // multi-page PDF, one image per page, in input order.
+            let mut entries = Vec::with_capacity(job.inputs.len());
+            for input in &job.inputs {
+                check_cancel(cancel)?;
+                entries.push(if tool.id == "jpg-to-pdf" {
+                    jpeg_entry(input)?
+                } else {
+                    raster_entry(input)?
+                });
+            }
             check_cancel(cancel)?;
-            let entry = if tool.id == "jpg-to-pdf" {
-                jpeg_entry(&job.input)?
-            } else {
-                raster_entry(&job.input)?
-            };
-            check_cancel(cancel)?;
-            pdf::write_pdf(&[entry], page, &job.output)
+            pdf::write_pdf(&entries, page, &job.output)
         }
         "pdf-to-jpg" | "pdf-to-png" => {
             let dpi = options

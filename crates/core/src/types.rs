@@ -280,7 +280,11 @@ pub enum JobStatus {
 pub struct Job {
     pub id: u64,
     pub tool_id: String,
+    /// Primary input: the first of `inputs`. Single-input tools use this.
     pub input: PathBuf,
+    /// All inputs of the job, in order. Single-input jobs have exactly one;
+    /// multi-input tools (image → PDF) combine them into one output.
+    pub inputs: Vec<PathBuf>,
     pub output: PathBuf,
     pub options: Options,
     pub status: JobStatus,
@@ -292,10 +296,24 @@ pub struct Job {
 
 impl Job {
     pub fn new(id: u64, tool_id: &str, input: PathBuf, output: PathBuf, options: Options) -> Self {
+        Self::with_inputs(id, tool_id, vec![input], output, options)
+    }
+
+    /// A job with several inputs combining into one output (e.g. photos →
+    /// one multi-page PDF). `inputs` must be non-empty.
+    pub fn with_inputs(
+        id: u64,
+        tool_id: &str,
+        inputs: Vec<PathBuf>,
+        output: PathBuf,
+        options: Options,
+    ) -> Self {
+        let input = inputs.first().cloned().unwrap_or_default();
         Job {
             id,
             tool_id: tool_id.to_string(),
             input,
+            inputs,
             output,
             options,
             status: JobStatus::Queued,

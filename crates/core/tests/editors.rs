@@ -22,10 +22,6 @@ fn opts(pairs: &[(&str, OptionValue)]) -> Options {
         .collect()
 }
 
-fn choice(v: &str) -> OptionValue {
-    OptionValue::Choice(v.to_string())
-}
-
 fn range(from: &str, to: &str) -> OptionValue {
     OptionValue::Range {
         from: from.to_string(),

@@ -102,7 +102,24 @@ impl Engine {
         options: Options,
         output_dir: Option<&Path>,
     ) -> Result<u64> {
-        let mut job = build_job(tool_id, input, options, output_dir)?;
+        let job = build_job(tool_id, input, options, output_dir)?;
+        Ok(self.enqueue(job))
+    }
+
+    /// Build and queue a multi-input job: several inputs combine into one
+    /// output (e.g. photos into a single multi-page PDF). Returns the job id.
+    pub fn submit_multi(
+        &self,
+        tool_id: &str,
+        inputs: &[PathBuf],
+        options: Options,
+        output_dir: Option<&Path>,
+    ) -> Result<u64> {
+        let job = build_job_multi(tool_id, inputs, options, output_dir)?;
+        Ok(self.enqueue(job))
+    }
+
+    fn enqueue(&self, mut job: Job) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         job.id = id;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -115,7 +132,7 @@ impl Engine {
             queue.push_back((job, cancel));
             self.shared.condvar.notify_one();
         }
-        Ok(id)
+        id
     }
 
     /// Request cancellation of a queued or running job.
@@ -362,7 +379,7 @@ pub(crate) fn run_ffmpeg_argv(
     }
 }
 
-/// Build a job for a tool: validate the input, resolve the output folder,
+/// Build a job for a single input: validate it, resolve the output folder,
 /// and pick a collision-free output path. `id` is assigned by the engine.
 pub fn build_job(
     tool_id: &str,
@@ -370,32 +387,54 @@ pub fn build_job(
     options: Options,
     output_dir: Option<&Path>,
 ) -> Result<Job> {
+    build_job_multi(tool_id, &[input.to_path_buf()], options, output_dir)
+}
+
+/// Build a job for one or more inputs combining into one output. Every
+/// input is validated; the output path is named after the first input.
+/// `id` is assigned by the engine.
+pub fn build_job_multi(
+    tool_id: &str,
+    inputs: &[PathBuf],
+    options: Options,
+    output_dir: Option<&Path>,
+) -> Result<Job> {
     let tool = find_tool(tool_id)
         .ok_or_else(|| Error::InvalidInput(format!("unknown tool: {tool_id}")))?;
-    if !input.is_file() {
-        return Err(Error::InvalidInput(format!(
-            "input file not found: {}",
-            input.display()
-        )));
+    let Some(first) = inputs.first() else {
+        return Err(Error::InvalidInput("no input files".to_string()));
+    };
+    for input in inputs {
+        if !input.is_file() {
+            return Err(Error::InvalidInput(format!(
+                "input file not found: {}",
+                input.display()
+            )));
+        }
+        let ext = input
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !tool.input_formats.iter().any(|f| *f == ext) {
+            return Err(Error::InvalidInput(format!(
+                "'{}' does not accept .{} files",
+                tool.title, ext
+            )));
+        }
     }
-    let ext = input
+    let ext = first
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    if !tool.input_formats.iter().any(|f| *f == ext) {
-        return Err(Error::InvalidInput(format!(
-            "'{}' does not accept .{} files",
-            tool.title, ext
-        )));
-    }
     let (dir, _warning) = resolve_output_dir(output_dir, tool)?;
     let output = if tool.id == "video-to-frames" {
         // Frames jobs output either a directory of JPGs or a single PDF.
         if options.choice("output", "folder") == "pdf" {
-            unique_output_path(&dir, input, "pdf")
+            unique_output_path(&dir, first, "pdf")
         } else {
-            unique_frames_dir(&dir, input)
+            unique_frames_dir(&dir, first)
         }
     } else {
         let out_ext = if tool.output_format == "same" {
@@ -403,9 +442,9 @@ pub fn build_job(
         } else {
             tool.output_format.to_string()
         };
-        unique_output_path(&dir, input, &out_ext)
+        unique_output_path(&dir, first, &out_ext)
     };
-    Ok(Job::new(0, tool_id, input.to_path_buf(), output, options))
+    Ok(Job::with_inputs(0, tool_id, inputs.to_vec(), output, options))
 }
 
 /// Resolve the output directory: user-chosen, else the media-type default,

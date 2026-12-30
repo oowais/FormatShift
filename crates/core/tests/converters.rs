@@ -239,7 +239,7 @@ impl Ctx {
 
         // SVG sample (hand-written).
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
-<rect width="64" height="64" fill="#7C3AED"/>
+<rect width="64" height="64" fill="#2563EB"/>
 <circle cx="32" cy="32" r="20" fill="#FFFFFF"/>
 </svg>"##;
         let success = std::fs::write(p("image.svg"), svg).is_ok();

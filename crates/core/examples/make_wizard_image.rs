@@ -34,10 +34,10 @@ fn run() -> Result<(), String> {
         .transpose()?
         .unwrap_or(918);
 
-    // Vertical brand gradient: violet #7C3AED -> deep purple #2E1A47.
+    // Vertical brand gradient: blue #2563EB -> deep navy #172554.
     // Written directly into the pixmap (alpha 255, so premultiplied == straight).
-    let top = (0x7Cu8, 0x3Au8, 0xEDu8);
-    let bottom = (0x2Eu8, 0x1Au8, 0x47u8);
+    let top = (0x25u8, 0x63u8, 0xEBu8);
+    let bottom = (0x17u8, 0x25u8, 0x54u8);
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| "image too large".to_string())?;
     {

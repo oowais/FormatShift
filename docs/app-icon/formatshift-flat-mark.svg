@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">FormatShift flat app icon mark</title>
+  <desc id="desc">Flat vector documents with two circular conversion arrows on a transparent background.</desc>
+  <defs>
+    <marker id="arrowViolet" viewBox="0 0 70 70" refX="58" refY="35" orient="auto" markerUnits="userSpaceOnUse" markerWidth="70" markerHeight="70">
+      <path d="M0 0 L70 35 L0 70 Z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 70 70" refX="58" refY="35" orient="auto" markerUnits="userSpaceOnUse" markerWidth="70" markerHeight="70">
+      <path d="M0 0 L70 35 L0 70 Z" fill="#22d3ee"/>
+    </marker>
+  </defs>
+  <path d="M300 700 C150 560 190 350 360 240 C480 160 640 180 740 260" fill="none" stroke="#a855f7" stroke-width="34" stroke-linecap="round" marker-end="url(#arrowViolet)"/>
+  <g transform="rotate(-8 410 450)">
+    <rect x="280" y="190" width="300" height="440" rx="38" fill="#f4f1e6"/>
+    <path d="M500 190 H542 Q580 190 580 228 V270 Z" fill="#ddd8cb"/>
+  </g>
+  <g transform="rotate(7 580 500)">
+    <rect x="430" y="300" width="300" height="400" rx="40" fill="#8b5cf6"/>
+    <path d="M650 300 H692 Q730 300 730 338 V380 Z" fill="#c4b5fd"/>
+  </g>
+  <path d="M760 300 C900 470 820 700 640 770 C480 830 300 760 220 640" fill="none" stroke="#22d3ee" stroke-width="34" stroke-linecap="round" marker-end="url(#arrowCyan)"/>
+</svg>

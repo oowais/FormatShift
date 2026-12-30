@@ -65,8 +65,9 @@ explicitly recorded per #11):
 - **Distribution:** FFmpeg/ncnn build configurations and licensing need
   review before any Android release.
 
-The desktop adapter preserves current behavior: bundled-binary/PATH
-discovery and process spawning exactly as shipped in phases 1–5.
+The desktop adapter preserves current behavior: runtime discovery
+(env override → system PATH → per-user runtime dir, issue #17) and
+process spawning exactly as shipped in phases 1–5.
 
 ## Revisit rule
 

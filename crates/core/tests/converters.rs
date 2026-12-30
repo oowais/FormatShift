@@ -1,7 +1,8 @@
 //! Integration tests: generate tiny sample files, run every one of the 48
 //! format converters through the job engine, and verify the outputs.
 //!
-//! Requires FFmpeg (bundled via `binaries/fetch_binaries.sh` or on PATH).
+//! Requires FFmpeg (via FORMATSHIFT_FFMPEG_DIR, `binaries/fetch_binaries.sh`,
+//! or on PATH).
 //! Samples that cannot be generated on a given machine are skipped with a
 //! message rather than failing the suite.
 
@@ -202,7 +203,7 @@ impl Ctx {
             ok(name, success);
         }
 
-        // AVIF sample via the bundled FFmpeg (native HEIF muxer).
+        // AVIF sample via the runtime FFmpeg (native HEIF muxer).
         let success = self.try_ffmpeg(&[
             "-i", "@image.png",
             "-c:v", "libaom-av1", "-cpu-used", "8",

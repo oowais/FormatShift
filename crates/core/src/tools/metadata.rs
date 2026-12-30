@@ -11,7 +11,7 @@
 //!   byte-identical.
 //! * WebP: EXIF/XMP RIFF chunks are dropped (VP8X feature flags cleared);
 //!   image chunks stay byte-identical.
-//! * MP4/MOV/AVIF: container remux via the bundled FFmpeg
+//! * MP4/MOV/AVIF: container remux via the runtime FFmpeg
 //!   (`-map_metadata -1 -c copy`), driven by the engine so cancellation and
 //!   progress work uniformly — see [`remux_args`].
 //! * HEIC: no lossless strip is available (FFmpeg has no HEIC muxer); a

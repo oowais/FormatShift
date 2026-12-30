@@ -59,5 +59,5 @@ samples/      # generated test samples (not committed)
 ## License
 
 MIT for FormatShift's own code — see [LICENSE](LICENSE).
-Bundled third-party binaries and crates have their own licenses — see
-[THIRD-PARTY.md](THIRD-PARTY.md).
+Third-party binaries (downloaded on first use with user consent) and
+crates have their own licenses — see [THIRD-PARTY.md](THIRD-PARTY.md).

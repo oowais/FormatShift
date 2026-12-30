@@ -485,7 +485,7 @@ fn image_resizer_aspect_blur_end_to_end() {
 #[test]
 fn image_resizer_upscale_option_is_wired() {
     // The AI upscale path itself is tested in tests/upscale.rs (it needs
-    // the bundled binary + models). Here we only check the option is
+    // the runtime binary + models). Here we only check the option is
     // accepted by the registry and reaches the resizer.
     let tool = formatshift_core::registry::find_tool("image-resizer").unwrap();
     assert!(

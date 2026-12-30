@@ -3,11 +3,27 @@
 FormatShift's own code is MIT-licensed (see [LICENSE](LICENSE)). The components
 below are third-party and keep their own licenses.
 
-## Bundled binaries (fetched by `binaries/fetch_binaries.sh`, not committed)
+## Runtime binaries (NOT bundled in releases — issue #17)
+
+Releases ship only the FormatShift executable. With explicit user
+consent, the app downloads the components below **once** from their
+official upstream distributors, verifies them against pinned SHA256
+hashes, and stores them in the user's data folder (kept across app
+updates). The same components are fetched by `binaries/fetch_binaries.sh`
+for CI and development only (never committed).
+
+**GPL conveyance model:** FormatShift never redistributes FFmpeg
+binaries itself. The download happens directly from the original
+distributors (gyan.dev / BtbN / evermeet.cx), which remain the GPL
+conveyors — the app retrieves them "like a browser" would. Consequently
+FormatShift ships no FFmpeg source offer; anyone wanting the
+corresponding source obtains it from those distributors. If this ever
+changes (e.g. self-hosting the binaries), GPLv3 corresponding-source
+obligations would apply and this file must be updated.
 
 | Component | Purpose | License | Notes |
 | --- | --- | --- | --- |
-| FFmpeg / ffprobe | Audio/video conversion engine; HEIC/AVIF/WebP image decode | GPLv3 (gyan.dev full build on Windows, BtbN on Linux) | Driven as an external binary via `std::process::Command`; no linking. Windows build pinned to `ffmpeg-2026-12-24-git-2e805fa820-full_build`, SHA256 `1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08`. Uses FFmpeg's native HEIF demuxer for HEIC/AVIF. License text and source-offer notes must ship with any distributed bundle. |
+| FFmpeg / ffprobe | Audio/video conversion engine; HEIC/AVIF/WebP image decode | GPLv3 (gyan.dev full build on Windows, BtbN on Linux) | Driven as an external binary via `std::process::Command`; no linking. Windows build pinned to `ffmpeg-2026-12-24-git-2e805fa820-full_build`, SHA256 `1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08`. HEIC/AVIF demux through the `mov` demuxer and decode via `hevc` / `av1` (libdav1d) — verified 2026-12-30; there is no native HEIF demuxer in the pinned build. |
 | realesrgan-ncnn-vulkan | AI image upscaler (2x/4x, offline via Vulkan) | MIT (Copyright (c) 2021 Xintao Wang, per bundled LICENSE) | xinntao/Real-ESRGAN-ncnn-vulkan v0.2.0, pinned per-OS SHA256 in `binaries/README.md`. Driven as an external binary. Vulkan-only: no CPU mode exists in this binary. |
 | Real-ESRGAN model weights (`realesrgan-x4plus.param`/`.bin`) | AI upscale model | BSD-3-Clause (Copyright (c) 2021 Xintao Wang, per xinntao/Real-ESRGAN LICENSE) | See provenance note below. |
 

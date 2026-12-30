@@ -1,11 +1,11 @@
 //! Format converters.
 //!
 //! * `ToolKind::Ffmpeg` (video/audio): pure argument builders, executed by
-//!   the engine through the bundled FFmpeg binary. When the input's codecs
+//!   the engine through the runtime FFmpeg binary. When the input's codecs
 //!   fit the target container, the builder plans a stream copy (remux)
 //!   instead of a re-encode — no generation loss.
 //! * `ToolKind::Image`: Rust codecs (`image`, `resvg`, `psd` crates); HEIC,
-//!   AVIF and lossy WebP go through the bundled FFmpeg binary, which keeps
+//!   AVIF and lossy WebP go through the runtime FFmpeg binary, which keeps
 //!   the app free of native library dependencies.
 //! * `ToolKind::Document`: an original minimal PDF writer (image → PDF) and
 //!   the pure-Rust `hayro` renderer (PDF → image).

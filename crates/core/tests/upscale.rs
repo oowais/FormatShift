@@ -1,6 +1,7 @@
-//! AI upscaler tests. These require the bundled realesrgan-ncnn-vulkan
-//! binary and model weights; when either is missing the tests skip with an
-//! explicit message (never silently).
+//! AI upscaler tests. These require the realesrgan-ncnn-vulkan binary
+//! and model weights (via FORMATSHIFT_UPSCALER_DIR or the user runtime
+//! dir); when either is missing the tests skip with an explicit message
+//! (never silently).
 
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
 use formatshift_core::error::Error;

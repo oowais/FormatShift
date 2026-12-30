@@ -5,24 +5,30 @@ baseline; this file records where implementation reality required a choice.
 
 ## Phase 2 — conversion engine
 
-### HEIC/AVIF decode via bundled FFmpeg, not `libheif-rs`
+### HEIC/AVIF decode via runtime FFmpeg, not `libheif-rs`
 
 The spec proposed `libheif` (via `libheif-rs`) for HEIC. On Windows that
 means a native libheif build (vcpkg/cmake toolchain), which conflicts with
-the spec's own "spawn binaries, no FFI" robustness goal. FFmpeg's native
-HEIF demuxer (in current git master builds) decodes both HEIC and AVIF, so
-the bundled FFmpeg binary covers it. The pinned Windows build
-(`ffmpeg-2026-12-24-git-2e805fa820-full_build`) was verified to decode
-HEIC and AVIF and to encode AVIF.
+the spec's own "spawn binaries, no FFI" robustness goal. FFmpeg covers
+HEIC/AVIF decode, so the runtime FFmpeg binary handles it. The pinned
+Windows build (`ffmpeg-2026-12-24-git-2e805fa820-full_build`) was verified
+to decode HEIC and AVIF and to encode AVIF.
 
-Consequence: HEIC/AVIF tools require the bundled FFmpeg (the fetch script
-provides it); a bare system FFmpeg without the HEIF demuxer produces a
-readable error message.
+Correction (verified 2026-12-30 by running `ffmpeg -i` on real samples):
+the pinned build has **no `heif` demuxer** — an earlier version of this
+note claimed a "native HEIF demuxer", which was wrong. HEIC/AVIF files
+demux through the **`mov` demuxer** (`mov,mp4,m4a,3gp,3g2,mj2`) and decode
+with the **`hevc`** decoder (HEIC) / **`av1` via libdav1d** (AVIF).
+`binaries/README.md` already documented this correctly.
 
-### Lossy WebP encode via bundled FFmpeg
+Consequence: HEIC/AVIF tools require a runtime FFmpeg with `hevc`/`av1`
+decode capability (capability-checked per tool, issue #17); a runtime
+without those decoders produces a readable error message.
+
+### Lossy WebP encode via runtime FFmpeg
 
 The `image` crate only encodes lossless WebP. Lossy WebP (with the quality
-slider) goes through the bundled FFmpeg's `libwebp` encoder. WebP *decode*
+slider) goes through the runtime FFmpeg's `libwebp` encoder. WebP *decode*
 stays in the pure-Rust `image` crate.
 
 ### PDF: original writer + `hayro`, not `printpdf`/`pdfium-render`
@@ -37,7 +43,7 @@ stays in the pure-Rust `image` crate.
 
 FFmpeg cannot *encode* HEIC (no HEIF muxer for HEVC), so integration tests
 generate HEIC samples with the pure-Rust `heic-rs` encoder, then verify the
-app decodes them with the bundled FFmpeg. `heic-rs` is a dev-dependency
+app decodes them with the runtime FFmpeg. `heic-rs` is a dev-dependency
 only; it never ships in the app.
 
 ### `ToolKind` extended with `Image` and `Document`
@@ -127,8 +133,8 @@ added later if one becomes available.
 
 Order in the image resizer: decode → scale/aspect → AI upscale (2x/4x) →
 encode. The driver sets the child's working directory to the binary's
-folder so the bundled `models/` directory resolves; cancellation kills the
-child and removes partial output.
+folder so the `models/` directory next to the binary resolves; cancellation
+kills the child and removes partial output.
 
 ## Phase 6/7 planning — optional update checks (issue #12)
 
@@ -157,3 +163,44 @@ download, plus a portable ZIP. Consequence for issue #12: the installer
 comes with no update feed, so the update spike's WinSparkle
 recommendation stands (or revisit a Velopack updater-only integration
 later).
+
+## Issue #17 — runtimes downloaded on first use, not bundled
+
+The spec had FFmpeg and realesrgan-ncnn-vulkan bundled into installers.
+The maintainer reversed this (2026-12-30): releases ship **only the app
+EXE** (~166MB installer → a few MB); the runtimes are downloaded once,
+with explicit user consent, on first use. Rationale: the app has a
+handful of users, so a one-time download is acceptable, and not
+redistributing FFmpeg keeps GPL conveyance with the original
+distributors.
+
+Design:
+
+- **Resolution order** (`core::runtime`): `FORMATSHIFT_FFMPEG_DIR` /
+  `FORMATSHIFT_UPSCALER_DIR` env override → system PATH → per-user
+  runtime dir (`%LocalAppData%\FormatShift\runtime` on Windows,
+  `~/.local/share/FormatShift/runtime` on Linux). The old walk-up from
+  the executable (bundled dir) was removed. Downloaded binaries persist
+  in the user data dir across app updates.
+- **Per-tool capability probing**: each tool declares required
+  demuxers/decoders/encoders/muxers/filters; the engine resolves a
+  runtime per job and fails with a readable `RuntimeRequired` error
+  listing what is missing. Probe results are cached per (path, version).
+- **Download manager** (`core::dl`): pinned upstream URLs + SHA256
+  consts (gyan.dev full_build.7z on Windows, BtbN tar.xz on Linux,
+  evermeet on macOS; realesrgan zip + model weights from the
+  HuggingFace/GitHub mirrors). Fail-closed hash verification, `.part`
+  + rename atomic install, cancellation between 64KB chunks, archive
+  extraction in-process (sevenz-rust2 / lzma-rust2 / zip / tar — no
+  external tools). TLS via ureq + rustls **ring** provider (aws-lc
+  needs cmake, avoided).
+- **Consent UX** (appmodel + GPUI view): sidebar runtime status card;
+  overlay dialog with Confirm (what/where/why) → Progress (cancellable,
+  percent) → Error (readable message + retry). No network access
+  happens without the user pressing Download.
+- **Legal model**: the app downloads from the original distributors
+  "like a browser"; gyan.dev/BtbN/evermeet remain the GPL conveyors of
+  FFmpeg, so FormatShift never conveys FFmpeg binaries itself and ships
+  no FFmpeg source offer. See THIRD-PARTY.md.
+- **CI/dev still use the fetch scripts** in `binaries/` via the env
+  overrides; release workflows no longer fetch or stage binaries.

@@ -58,12 +58,20 @@ def git(*args):
 
 
 def previous_tag(to_ref):
-    """The tag immediately before to_ref, or None for the first release."""
+    """The newest tag strictly before to_ref, or None for the first release.
+
+    Tags pointing at to_ref's own commit are skipped: on a tag push the
+    workflow passes --to HEAD with HEAD == the tag commit, and the range
+    must start at the *previous* tag, not the tag being released.
+    Compares commit SHAs (peeling annotated tags), not ref names, so
+    --to HEAD, --to <sha> and --to <tag> all behave identically.
+    """
+    to_sha = git("rev-parse", f"{to_ref}^{{commit}}").strip()
     tags = git("tag", "--sort=-version:refname", "--merged", to_ref).split()
-    if to_ref in tags:
-        idx = tags.index(to_ref)
-        return tags[idx + 1] if idx + 1 < len(tags) else None
-    return tags[0] if tags else None
+    for tag in tags:
+        if git("rev-parse", f"{tag}^{{commit}}").strip() != to_sha:
+            return tag
+    return None
 
 
 def collect_commits(from_ref, to_ref):

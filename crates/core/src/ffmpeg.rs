@@ -1,8 +1,8 @@
-//! FFmpeg binary discovery, spawning, probing and progress parsing.
+//! FFmpeg spawning, probing and progress parsing.
 //!
 //! FFmpeg is driven as an external binary via `std::process::Command` — no
-//! FFI bindings. Discovery order: bundled binary (`binaries/` next to the
-//! executable or the working directory), then system `PATH`.
+//! FFI bindings. Binary discovery (override dir, system PATH, per-user
+//! runtime folder, per-tool capability checks) lives in `crate::runtime`.
 
 use crate::error::{Error, Result};
 use std::collections::VecDeque;
@@ -47,63 +47,9 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Find ffmpeg/ffprobe: bundled first, then PATH.
-pub fn discover() -> Option<FfmpegBin> {
-    for dir in bundled_dirs() {
-        let ffmpeg = exe_in(&dir, "ffmpeg");
-        let ffprobe = exe_in(&dir, "ffprobe");
-        if ffmpeg.is_file() && ffprobe.is_file() {
-            return Some(FfmpegBin { ffmpeg, ffprobe });
-        }
-    }
-    let ffmpeg = find_on_path("ffmpeg")?;
-    let ffprobe = find_on_path("ffprobe")?;
-    Some(FfmpegBin { ffmpeg, ffprobe })
-}
-
-/// Candidate bundled-binary directories, most specific first.
-///
-/// Walks up from both the executable and the working directory (up to 8
-/// levels each) instead of assuming a fixed target/ layout depth — Cargo's
-/// build-dir layout has changed across versions, and test binaries may live
-/// at varying depths (deps/, build/<pkg>/<hash>/out/, ...).
-fn bundled_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut push_ancestors = |start: Option<&Path>| {
-        let mut dir = start;
-        for _ in 0..8 {
-            let Some(d) = dir else { break };
-            dirs.push(d.join("binaries"));
-            dir = d.parent();
-        }
-    };
-    if let Ok(exe) = std::env::current_exe() {
-        push_ancestors(exe.parent());
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        push_ancestors(Some(cwd.as_path()));
-    }
-    dirs
-}
-
-fn exe_in(dir: &Path, name: &str) -> PathBuf {
-    if cfg!(windows) {
-        dir.join(format!("{name}.exe"))
-    } else {
-        dir.join(name)
-    }
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = exe_in(&dir, name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
+/// Find ffmpeg/ffprobe lives in `crate::runtime` (issue #17): override
+/// directory, system PATH, then the per-user runtime folder — never a
+/// bundled copy next to the executable.
 
 /// Probe a media file's duration in seconds via ffprobe.
 pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64> {

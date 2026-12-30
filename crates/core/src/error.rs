@@ -15,6 +15,12 @@ pub enum Error {
     #[error("FFmpeg not found. Run binaries/fetch_binaries script (or install FFmpeg on PATH).")]
     FfmpegNotFound,
 
+    #[error("media runtime required for '{tool}': {reason}")]
+    RuntimeRequired {
+        tool: &'static str,
+        reason: String,
+    },
+
     #[error("FFmpeg failed:\n{0}")]
     FfmpegFailed(String),
 

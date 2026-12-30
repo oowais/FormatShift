@@ -14,7 +14,7 @@
 //! flag between units of work.
 
 use crate::error::{Error, Result};
-use crate::ffmpeg::{self, StreamInfo};
+use crate::ffmpeg::StreamInfo;
 use crate::tools::pdf::{self, ImageEntry, ImageKind, PageSize};
 use crate::types::{Category, Job, Options, OptionsExt, Tool};
 use image::{ImageEncoder, RgbaImage};
@@ -414,8 +414,9 @@ pub(crate) fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaI
     match ext.as_str() {
         "svg" => decode_svg(input, svg_width),
         "psd" => decode_psd(input),
-        // HEIC/AVIF containers are decoded by the bundled FFmpeg binary
-        // (native HEIF demuxer), keeping the app free of native libs.
+        // HEIC/AVIF containers are decoded by the FFmpeg runtime (HEIF
+        // brands demux through mov; hevc/av1 decoders), keeping the app
+        // free of native libs.
         "heic" | "heif" | "avif" => decode_via_ffmpeg(input),
         _ => image::ImageReader::open(input)
             .map_err(Error::Io)?
@@ -468,9 +469,32 @@ fn decode_psd(input: &Path) -> Result<RgbaImage> {
     })
 }
 
-/// Decode via the bundled FFmpeg binary (HEIC/AVIF containers).
+/// Decode via the FFmpeg runtime (HEIC/AVIF containers). HEIF brands demux
+/// through the mov demuxer and decode with hevc/av1 (verified on the pinned
+/// build) — see `runtime::required_caps` for the per-tool equivalents.
 fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage> {
-    let bin = ffmpeg::discover().ok_or(Error::FfmpegNotFound)?;
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let required: &[crate::runtime::Capability] = match ext.as_str() {
+        "avif" => &[
+            crate::runtime::Capability::Demuxer("mov"),
+            crate::runtime::Capability::Decoder("av1"),
+        ],
+        _ => &[
+            crate::runtime::Capability::Demuxer("mov"),
+            crate::runtime::Capability::Decoder("hevc"),
+        ],
+    };
+    let label: &'static str = if ext == "avif" {
+        "<avif-decode>"
+    } else {
+        "<heic-decode>"
+    };
+    let rt = crate::runtime::resolve_with_caps(label, required)?;
+    let bin = &rt.bin;
     let tmp = temp_path("png");
     let result = Command::new(&bin.ffmpeg)
         .args(["-y", "-v", "error", "-i"])
@@ -553,10 +577,14 @@ pub(crate) fn encode_png(img: &RgbaImage, output: &Path) -> Result<()> {
         .map_err(|e| Error::Encode(format!("PNG: {e}")))
 }
 
-/// Lossy WebP via the bundled FFmpeg binary (the `image` crate only encodes
+/// Lossy WebP via the FFmpeg runtime (the `image` crate only encodes
 /// lossless WebP).
 pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<()> {
-    let bin = ffmpeg::discover().ok_or(Error::FfmpegNotFound)?;
+    let rt = crate::runtime::resolve_with_caps(
+        "<webp-encode>",
+        &[crate::runtime::Capability::Encoder("libwebp")],
+    )?;
+    let bin = &rt.bin;
     let tmp = temp_path("png");
     encode_png(img, &tmp)?;
     let q = quality.clamp(0.0, 100.0).round().to_string();

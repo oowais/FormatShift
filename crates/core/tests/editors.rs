@@ -256,7 +256,9 @@ fn setup() -> Ctx {
     let dir = std::env::temp_dir().join(format!("formatshift-editors-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let bin = ffmpeg::discover().expect("FFmpeg required for editor tests");
+    let bin = formatshift_core::runtime::resolve_any()
+        .expect("FFmpeg required for editor tests (set FORMATSHIFT_FFMPEG_DIR or install FFmpeg on PATH)")
+        .bin;
     let ctx = Ctx { dir, bin };
 
     let run = |args: &[&str]| {

@@ -7,7 +7,6 @@
 
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
 use formatshift_core::error::Error;
-use formatshift_core::ffmpeg;
 use formatshift_core::registry::find_tool;
 use formatshift_core::tools::convert;
 use formatshift_core::types::Options;
@@ -96,10 +95,13 @@ fn setup() -> Ctx {
     let dir = std::env::temp_dir().join(format!("formatshift-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let bin = ffmpeg::discover().expect(
-        "FFmpeg is required for integration tests \
-         (run binaries/fetch_binaries.sh or install FFmpeg on PATH)",
-    );
+    let bin = formatshift_core::runtime::resolve_any()
+        .expect(
+            "FFmpeg is required for integration tests \
+             (set FORMATSHIFT_FFMPEG_DIR to a directory with ffmpeg+ffprobe, \
+             run the binaries/fetch_binaries script, or install FFmpeg on PATH)",
+        )
+        .bin;
     let mut ctx = Ctx {
         dir,
         ffmpeg: bin.ffmpeg,

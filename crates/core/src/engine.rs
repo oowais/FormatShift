@@ -8,6 +8,7 @@
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, FfmpegBin};
 use crate::registry::find_tool;
+use crate::runtime;
 use crate::tools::{convert, metadata};
 use crate::types::{Category, Job, Options, OptionsExt, Tool, ToolKind};
 use std::collections::{HashMap, VecDeque};
@@ -53,7 +54,6 @@ pub struct Engine {
     _event_tx: Sender<EngineEvent>,
     workers: Vec<JoinHandle<()>>,
     next_id: AtomicU64,
-    ffmpeg: Option<FfmpegBin>,
 }
 
 impl Engine {
@@ -67,15 +67,11 @@ impl Engine {
             cancellations: Mutex::new(HashMap::new()),
             shutdown: AtomicBool::new(false),
         });
-        let ffmpeg = ffmpeg::discover();
         let mut workers = Vec::new();
         for _ in 0..concurrency.max(1) {
             let shared = Arc::clone(&shared);
             let event_tx = event_tx.clone();
-            let ffmpeg = ffmpeg.clone();
-            workers.push(std::thread::spawn(move || {
-                worker_loop(shared, event_tx, ffmpeg)
-            }));
+            workers.push(std::thread::spawn(move || worker_loop(shared, event_tx)));
         }
         (
             Engine {
@@ -83,15 +79,9 @@ impl Engine {
                 _event_tx: event_tx,
                 workers,
                 next_id: AtomicU64::new(1),
-                ffmpeg,
             },
             event_rx,
         )
-    }
-
-    /// The discovered FFmpeg binaries, if any.
-    pub fn ffmpeg(&self) -> Option<&FfmpegBin> {
-        self.ffmpeg.as_ref()
     }
 
     /// Build and queue a job. Returns the job id.
@@ -158,7 +148,7 @@ impl Engine {
     }
 }
 
-fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>, ffmpeg: Option<FfmpegBin>) {
+fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>) {
     loop {
         let (job, cancel) = {
             let mut queue = lock_recover(&shared.queue);
@@ -182,7 +172,7 @@ fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>, ffmpeg: Optio
             // A panicking job must surface as a readable failure, never
             // take down the worker silently.
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute_job(&job, &cancel, &event_tx, ffmpeg.as_ref())
+                execute_job(&job, &cancel, &event_tx)
             }))
             .unwrap_or_else(|_| {
                 JobOutcome::Failed(Error::Internal("the job panicked".to_string()))
@@ -196,13 +186,8 @@ fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>, ffmpeg: Optio
     }
 }
 
-fn execute_job(
-    job: &Job,
-    cancel: &AtomicBool,
-    event_tx: &Sender<EngineEvent>,
-    ffmpeg: Option<&FfmpegBin>,
-) -> JobOutcome {
-    let result = run_job(job, cancel, event_tx, ffmpeg);
+fn execute_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -> JobOutcome {
+    let result = run_job(job, cancel, event_tx);
     match result {
         Ok(()) => JobOutcome::Done(job.output.clone()),
         Err(Error::Cancelled) => {
@@ -216,12 +201,7 @@ fn execute_job(
     }
 }
 
-fn run_job(
-    job: &Job,
-    cancel: &AtomicBool,
-    event_tx: &Sender<EngineEvent>,
-    ffmpeg: Option<&FfmpegBin>,
-) -> Result<()> {
+fn run_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -> Result<()> {
     if cancel.load(Ordering::SeqCst) {
         return Err(Error::Cancelled);
     }
@@ -229,7 +209,8 @@ fn run_job(
         .ok_or_else(|| Error::InvalidInput(format!("unknown tool: {}", job.tool_id)))?;
     match tool.kind {
         ToolKind::Ffmpeg => {
-            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            let rt = runtime::resolve_for_tool(tool)?;
+            let bin = &rt.bin;
             // Remux before re-encode: probe the input so the argument
             // builder can stream-copy when the codecs fit the target.
             let streams = ffmpeg::probe_streams(&bin.ffprobe, &job.input).ok();
@@ -263,11 +244,11 @@ fn run_job(
         }
         ToolKind::Image => convert::run_image_tool(tool, job, cancel),
         ToolKind::Document => convert::run_document_tool(tool, job, cancel),
-        ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx, ffmpeg),
-        ToolKind::Metadata => run_metadata_job(job, cancel, event_tx, ffmpeg),
+        ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx),
+        ToolKind::Metadata => run_metadata_job(tool, job, cancel, event_tx),
         ToolKind::Frames => {
-            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
-            crate::tools::frames::run_frames_tool(job, cancel, event_tx, bin)
+            let rt = runtime::resolve_for_tool(tool)?;
+            crate::tools::frames::run_frames_tool(job, cancel, event_tx, &rt.bin)
         }
         other => Err(Error::Unsupported(format!(
             "tool '{}' ({:?}) is not implemented yet",
@@ -282,11 +263,11 @@ fn run_editor_job(
     job: &Job,
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
-    ffmpeg: Option<&FfmpegBin>,
 ) -> Result<()> {
     match tool.id {
         "video-editor" | "audio-cropper" => {
-            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            let rt = runtime::resolve_for_tool(tool)?;
+            let bin = &rt.bin;
             let info = ffmpeg::probe_streams(&bin.ffprobe, &job.input)?;
             let args = match tool.id {
                 "video-editor" => crate::tools::editors::build_video_editor_args(
@@ -313,10 +294,10 @@ fn run_editor_job(
 /// segment/chunk rewriting); container formats remux through FFmpeg so
 /// cancellation and progress work uniformly.
 fn run_metadata_job(
+    tool: &Tool,
     job: &Job,
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
-    ffmpeg: Option<&FfmpegBin>,
 ) -> Result<()> {
     let ext = job
         .input
@@ -326,9 +307,9 @@ fn run_metadata_job(
         .to_lowercase();
     match ext.as_str() {
         "mp4" | "mov" | "avif" => {
-            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            let rt = runtime::resolve_for_tool(tool)?;
             let args = metadata::remux_args(&job.input, &job.output);
-            run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+            run_ffmpeg_argv(job, cancel, event_tx, &rt.bin, args)
         }
         _ => metadata::strip(&job.input, &job.output, cancel).map(|_report| ()),
     }

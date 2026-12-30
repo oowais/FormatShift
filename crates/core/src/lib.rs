@@ -7,6 +7,7 @@ pub mod engine;
 pub mod error;
 pub mod ffmpeg;
 pub mod registry;
+pub mod runtime;
 pub mod tools;
 pub mod types;
 

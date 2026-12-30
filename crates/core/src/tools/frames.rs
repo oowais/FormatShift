@@ -2,11 +2,12 @@
 //! assemble them into a single PDF (one frame per page).
 
 use crate::engine::{run_ffmpeg_argv, EngineEvent};
+use crate::error::{Error, Result};
 use crate::ffmpeg::FfmpegBin;
 use crate::tools::{convert, pdf};
 use crate::types::{Job, OptionsExt};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 /// Run the video-to-frames tool. In folder mode `job.output` is the frames
@@ -16,7 +17,7 @@ pub fn run_frames_tool(
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
     bin: &FfmpegBin,
-) -> Result<(), String> {
+) -> Result<()> {
     let interval = job.options.choice("interval", "1");
     let kind = job.options.choice("output", "folder");
 
@@ -26,12 +27,12 @@ pub fn run_frames_tool(
             std::process::id(),
             job.id
         ));
-        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&tmp)?;
         let result = extract_and_assemble(job, cancel, event_tx, bin, &interval, &tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         result
     } else {
-        std::fs::create_dir_all(&job.output).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&job.output)?;
         extract(job, cancel, event_tx, bin, &interval, &job.output)?;
         Ok(())
     }
@@ -44,20 +45,22 @@ fn extract_and_assemble(
     bin: &FfmpegBin,
     interval: &str,
     tmp: &Path,
-) -> Result<(), String> {
+) -> Result<()> {
     extract(job, cancel, event_tx, bin, interval, tmp)?;
-    let mut frames: Vec<_> = std::fs::read_dir(tmp)
-        .map_err(|e| e.to_string())?
+    let mut frames: Vec<_> = std::fs::read_dir(tmp)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jpg"))
         .collect();
     frames.sort();
     if frames.is_empty() {
-        return Err("no frames were extracted".to_string());
+        return Err(Error::Decode("no frames were extracted".to_string()));
     }
     let mut entries = Vec::with_capacity(frames.len());
     for frame in &frames {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
         entries.push(convert::raster_entry(frame)?);
     }
     pdf::write_pdf(&entries, pdf::PageSize::Fit, &job.output)
@@ -72,13 +75,17 @@ fn extract(
     bin: &FfmpegBin,
     interval: &str,
     out_dir: &Path,
-) -> Result<usize, String> {
+) -> Result<usize> {
     let fps = match interval {
         "all" => None,
         "0.2" => Some("5"),
         "1" => Some("1"),
         "10" => Some("0.1"),
-        other => return Err(format!("invalid frame interval: {other}")),
+        other => {
+            return Err(Error::InvalidOption(format!(
+                "invalid frame interval: {other}"
+            )))
+        }
     };
     let pattern = out_dir.join("frame-%04d.jpg");
     let mut args: Vec<String> = vec![
@@ -94,8 +101,7 @@ fn extract(
         pattern.to_string_lossy().to_string(),
     ]);
     run_ffmpeg_argv(job, cancel, event_tx, bin, args)?;
-    let count = std::fs::read_dir(out_dir)
-        .map_err(|e| e.to_string())?
+    let count = std::fs::read_dir(out_dir)?
         .filter_map(|e| e.ok())
         .filter(|e| {
             e.path()
@@ -105,7 +111,7 @@ fn extract(
         })
         .count();
     if count == 0 {
-        return Err("no frames were extracted".to_string());
+        return Err(Error::Decode("no frames were extracted".to_string()));
     }
     Ok(count)
 }

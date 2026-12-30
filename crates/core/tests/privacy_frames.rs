@@ -6,6 +6,7 @@
 //! or stream data before and after.
 
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
+use formatshift_core::error::Error;
 use formatshift_core::ffmpeg::{self, FfmpegBin};
 use formatshift_core::tools::metadata::{self, MetadataField};
 use formatshift_core::types::{OptionValue, Options};
@@ -263,7 +264,7 @@ fn shared() -> &'static Ctx {
     })
 }
 
-fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, String> {
+fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, Error> {
     let out_dir = ctx.out_dir();
     let (engine, events) = Engine::new(1);
     let job_id = engine.submit(tool_id, input, options, Some(&out_dir))?;
@@ -272,22 +273,26 @@ fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<
     result
 }
 
-fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, String> {
+fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, Error> {
     loop {
         match events
             .recv_timeout(std::time::Duration::from_secs(120))
-            .map_err(|e| format!("timed out waiting for job {job_id}: {e}"))?
+            .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
             EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
-                    JobOutcome::Cancelled => Err("cancelled".to_string()),
+                    JobOutcome::Cancelled => Err(Error::Cancelled),
                     JobOutcome::Failed(e) => Err(e),
                 };
             }
             _ => {}
         }
     }
+}
+
+fn no_cancel() -> std::sync::atomic::AtomicBool {
+    std::sync::atomic::AtomicBool::new(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +320,7 @@ fn jpeg_exif_inspect_and_lossless_strip() {
 
     // Strip is lossless: scan data byte-identical, pixels identical.
     let output = ctx.path("exif-stripped.jpg");
-    let report = metadata::strip(&input, &output, Some(&ctx.bin)).expect("strip");
+    let report = metadata::strip(&input, &output, &no_cancel()).expect("strip");
     assert!(
         report.removed.iter().any(|r| r.contains("EXIF")),
         "report: {report:?}"
@@ -363,7 +368,7 @@ fn png_text_inspect_and_lossless_strip() {
     );
 
     let output = ctx.path("text-stripped.png");
-    let report = metadata::strip(&input, &output, Some(&ctx.bin)).expect("strip");
+    let report = metadata::strip(&input, &output, &no_cancel()).expect("strip");
     assert!(report.removed.iter().any(|r| r.contains("tEXt")));
 
     let stripped = std::fs::read(&output).unwrap();
@@ -396,7 +401,7 @@ fn webp_exif_inspect_and_lossless_strip() {
     );
 
     let output = ctx.path("exif-stripped.webp");
-    let report = metadata::strip(&input, &output, Some(&ctx.bin)).expect("strip");
+    let report = metadata::strip(&input, &output, &no_cancel()).expect("strip");
     assert!(report.removed.iter().any(|r| r.contains("EXIF")));
 
     let stripped = std::fs::read(&output).unwrap();
@@ -429,8 +434,8 @@ fn mp4_tags_inspect_and_lossless_strip() {
         "comment tag missing: {fields:?}"
     );
 
-    let output = ctx.path("tagged-stripped.mp4");
-    metadata::strip(&input, &output, Some(&ctx.bin)).expect("strip");
+    // Container formats strip through the engine's remux path.
+    let output = run_tool(&ctx, "privacy-cleaner", &input, Options::new()).expect("strip");
 
     let tags = ctx.probe_tags(&output);
     assert!(!tags.contains("SecretTitle"), "title still present: {tags}");
@@ -454,9 +459,9 @@ fn heic_strip_warns_instead_of_silently_failing() {
     let fake = ctx.path("fake.heic");
     std::fs::write(&fake, b"not really heic").unwrap();
     let output = ctx.path("fake-out.heic");
-    let err = metadata::strip(&fake, &output, Some(&ctx.bin)).expect_err("must refuse");
+    let err = metadata::strip(&fake, &output, &no_cancel()).expect_err("must refuse");
     assert!(
-        err.contains("not supported"),
+        err.to_string().contains("not supported"),
         "expected a clear warning, got: {err}"
     );
     assert!(!output.exists(), "no output may be written");

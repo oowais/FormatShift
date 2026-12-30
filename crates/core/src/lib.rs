@@ -4,12 +4,17 @@
 //! imports. The desktop app (`formatshift-app`) depends on this crate.
 
 pub mod engine;
+pub mod error;
 pub mod ffmpeg;
 pub mod registry;
 pub mod tools;
 pub mod types;
 
-pub use engine::{build_job, default_output_dir, resolve_output_dir, unique_output_path, Engine, EngineEvent, JobOutcome};
+pub use engine::{
+    build_job, default_output_dir, resolve_output_dir, unique_output_path, Engine, EngineEvent,
+    JobOutcome,
+};
+pub use error::{Error, Result};
 pub use registry::{count_by_category, find_tool, tools, tools_by_category, TOOLS};
 pub use types::{
     option_default, AspectMode, Category, Job, JobStatus, OptionSpec, OptionValue, Options,

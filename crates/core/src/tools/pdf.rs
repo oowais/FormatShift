@@ -4,6 +4,7 @@
 //! as-is (`/DCTDecode` passthrough), other images are embedded as
 //! zlib-compressed RGB (`/FlateDecode`). One image per page.
 
+use crate::error::{Error, Result};
 use std::io::Write;
 use std::path::Path;
 
@@ -51,9 +52,11 @@ pub struct ImageEntry {
 }
 
 /// Write a single- or multi-page PDF with one image per page.
-pub fn write_pdf(images: &[ImageEntry], page_size: PageSize, output: &Path) -> Result<(), String> {
+pub fn write_pdf(images: &[ImageEntry], page_size: PageSize, output: &Path) -> Result<()> {
     if images.is_empty() {
-        return Err("no images to write into the PDF".to_string());
+        return Err(Error::InvalidInput(
+            "no images to write into the PDF".to_string(),
+        ));
     }
 
     // Object numbering: 1 = catalog, 2 = pages, then per image
@@ -158,10 +161,9 @@ pub fn write_pdf(images: &[ImageEntry], page_size: PageSize, output: &Path) -> R
         .as_bytes(),
     );
 
-    let mut file = std::fs::File::create(output)
-        .map_err(|e| format!("failed to create {}: {e}", output.display()))?;
-    file.write_all(&out)
-        .map_err(|e| format!("failed to write {}: {e}", output.display()))
+    let mut file = std::fs::File::create(output)?;
+    file.write_all(&out)?;
+    Ok(())
 }
 
 /// Parse a JPEG's SOF marker for dimensions and component count.

@@ -1,18 +1,20 @@
 //! Job queue: concurrent execution, cancellation, and output-folder logic.
 //!
-//! Jobs run on a fixed pool of worker threads. FFmpeg jobs report progress
-//! through [`EngineEvent`]s; cancellation kills the child process and
-//! deletes the partial output file. Originals are never modified.
+//! Jobs run on a fixed pool of worker threads. Jobs report progress through
+//! [`EngineEvent`]s; cancellation kills the child process and deletes the
+//! partial output. Originals are never modified. All fallible operations
+//! return structured [`Error`]s — library code never panics.
 
+use crate::error::{Error, Result};
 use crate::ffmpeg::{self, FfmpegBin};
 use crate::registry::find_tool;
-use crate::tools::convert;
+use crate::tools::{convert, metadata};
 use crate::types::{Category, Job, Options, OptionsExt, Tool, ToolKind};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -21,7 +23,7 @@ use std::time::Duration;
 pub enum JobOutcome {
     Done(PathBuf),
     Cancelled,
-    Failed(String),
+    Failed(Error),
 }
 
 /// Events emitted by the engine, consumed by the UI (or tests).
@@ -36,6 +38,11 @@ struct Shared {
     condvar: Condvar,
     cancellations: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     shutdown: AtomicBool,
+}
+
+/// Recover a poisoned lock: a panicking job must not take down the queue.
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The job engine. Create with [`Engine::new`], submit jobs with
@@ -94,34 +101,20 @@ impl Engine {
         input: &Path,
         options: Options,
         output_dir: Option<&Path>,
-    ) -> Result<u64, String> {
+    ) -> Result<u64> {
         let mut job = build_job(tool_id, input, options, output_dir)?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         job.id = id;
         let cancel = Arc::new(AtomicBool::new(false));
-        self.shared
-            .cancellations
-            .lock()
-            .expect("cancellations poisoned")
-            .insert(id, Arc::clone(&cancel));
-        self.shared
-            .queue
-            .lock()
-            .expect("queue poisoned")
-            .push_back((job, cancel));
+        lock_recover(&self.shared.cancellations).insert(id, Arc::clone(&cancel));
+        lock_recover(&self.shared.queue).push_back((job, cancel));
         self.shared.condvar.notify_one();
         Ok(id)
     }
 
     /// Request cancellation of a queued or running job.
     pub fn cancel(&self, job_id: u64) {
-        if let Some(flag) = self
-            .shared
-            .cancellations
-            .lock()
-            .expect("cancellations poisoned")
-            .get(&job_id)
-        {
+        if let Some(flag) = lock_recover(&self.shared.cancellations).get(&job_id) {
             flag.store(true, Ordering::SeqCst);
         }
     }
@@ -136,14 +129,10 @@ impl Engine {
     }
 }
 
-fn worker_loop(
-    shared: Arc<Shared>,
-    event_tx: Sender<EngineEvent>,
-    ffmpeg: Option<FfmpegBin>,
-) {
+fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>, ffmpeg: Option<FfmpegBin>) {
     loop {
         let (job, cancel) = {
-            let mut queue = shared.queue.lock().expect("queue poisoned");
+            let mut queue = lock_recover(&shared.queue);
             loop {
                 if shared.shutdown.load(Ordering::SeqCst) && queue.is_empty() {
                     return;
@@ -151,7 +140,10 @@ fn worker_loop(
                 if let Some(item) = queue.pop_front() {
                     break item;
                 }
-                queue = shared.condvar.wait(queue).expect("condvar poisoned");
+                queue = shared
+                    .condvar
+                    .wait(queue)
+                    .unwrap_or_else(|e| e.into_inner());
             }
         };
 
@@ -164,14 +156,10 @@ fn worker_loop(
                 execute_job(&job, &cancel, &event_tx, ffmpeg.as_ref())
             }))
             .unwrap_or_else(|_| {
-                JobOutcome::Failed("internal error: the job panicked".to_string())
+                JobOutcome::Failed(Error::Internal("the job panicked".to_string()))
             })
         };
-        shared
-            .cancellations
-            .lock()
-            .expect("cancellations poisoned")
-            .remove(&job.id);
+        lock_recover(&shared.cancellations).remove(&job.id);
         let _ = event_tx.send(EngineEvent::Finished {
             job_id: job.id,
             outcome,
@@ -185,39 +173,10 @@ fn execute_job(
     event_tx: &Sender<EngineEvent>,
     ffmpeg: Option<&FfmpegBin>,
 ) -> JobOutcome {
-    let result = match find_tool(&job.tool_id) {
-        Some(tool) => match tool.kind {
-            ToolKind::Ffmpeg => run_ffmpeg_job(tool, job, cancel, event_tx, ffmpeg),
-            ToolKind::Image => {
-                convert::run_image_tool(tool, &job.input, &job.output, &job.options)
-            }
-            ToolKind::Document => {
-                convert::run_document_tool(tool, &job.input, &job.output, &job.options)
-            }
-            ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx, ffmpeg),
-            ToolKind::Metadata => {
-                crate::tools::metadata::strip(&job.input, &job.output, ffmpeg)
-                    .map(|_report| ())
-            }
-            ToolKind::Frames => ffmpeg
-                .ok_or_else(|| {
-                    "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH)."
-                        .to_string()
-                })
-                .and_then(|bin| {
-                    crate::tools::frames::run_frames_tool(job, cancel, event_tx, bin)
-                }),
-            other => Err(format!(
-                "tool '{}' ({:?}) is not implemented yet",
-                tool.id, other
-            )),
-        },
-        None => Err(format!("unknown tool: {}", job.tool_id)),
-    };
-
+    let result = run_job(job, cancel, event_tx, ffmpeg);
     match result {
         Ok(()) => JobOutcome::Done(job.output.clone()),
-        Err(e) if e == "cancelled" => {
+        Err(Error::Cancelled) => {
             cleanup_output(&job.output);
             JobOutcome::Cancelled
         }
@@ -228,24 +187,45 @@ fn execute_job(
     }
 }
 
-/// Remove a partial output file or directory (frames jobs output a folder).
-fn cleanup_output(path: &Path) {
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_dir_all(path);
-}
-
-fn run_ffmpeg_job(
-    tool: &Tool,
+fn run_job(
     job: &Job,
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
     ffmpeg: Option<&FfmpegBin>,
-) -> Result<(), String> {
-    let bin = ffmpeg.ok_or(
-        "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH).",
-    )?;
-    let args = convert::build_ffmpeg_args(tool, &job.input, &job.output, &job.options)?;
-    run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+) -> Result<()> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Error::Cancelled);
+    }
+    let tool = find_tool(&job.tool_id)
+        .ok_or_else(|| Error::InvalidInput(format!("unknown tool: {}", job.tool_id)))?;
+    match tool.kind {
+        ToolKind::Ffmpeg => {
+            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            // Remux before re-encode: probe the input so the argument
+            // builder can stream-copy when the codecs fit the target.
+            let streams = ffmpeg::probe_streams(&bin.ffprobe, &job.input).ok();
+            let args = convert::build_ffmpeg_args(
+                tool,
+                &job.input,
+                &job.output,
+                &job.options,
+                streams.as_ref(),
+            )?;
+            run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+        }
+        ToolKind::Image => convert::run_image_tool(tool, job, cancel),
+        ToolKind::Document => convert::run_document_tool(tool, job, cancel),
+        ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx, ffmpeg),
+        ToolKind::Metadata => run_metadata_job(job, cancel, event_tx, ffmpeg),
+        ToolKind::Frames => {
+            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            crate::tools::frames::run_frames_tool(job, cancel, event_tx, bin)
+        }
+        other => Err(Error::Unsupported(format!(
+            "tool '{}' ({:?}) is not implemented yet",
+            tool.id, other
+        ))),
+    }
 }
 
 /// Editors that drive FFmpeg build their arguments after probing the input.
@@ -255,13 +235,11 @@ fn run_editor_job(
     cancel: &AtomicBool,
     event_tx: &Sender<EngineEvent>,
     ffmpeg: Option<&FfmpegBin>,
-) -> Result<(), String> {
+) -> Result<()> {
     match tool.id {
         "video-editor" | "audio-cropper" => {
-            let bin = ffmpeg.ok_or(
-                "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH).",
-            )?;
-            let info = ffmpeg::probe_media(&bin.ffprobe, &job.input)?;
+            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            let info = ffmpeg::probe_streams(&bin.ffprobe, &job.input)?;
             let args = match tool.id {
                 "video-editor" => crate::tools::editors::build_video_editor_args(
                     &job.input,
@@ -278,10 +256,33 @@ fn run_editor_job(
             };
             run_ffmpeg_argv(job, cancel, event_tx, bin, args)
         }
-        "image-resizer" => {
-            crate::tools::editors::run_image_resizer(&job.input, &job.output, &job.options)
+        "image-resizer" => crate::tools::editors::run_image_resizer(job, cancel),
+        other => Err(Error::Unsupported(format!("unknown editor: {other}"))),
+    }
+}
+
+/// The privacy cleaner: image formats are stripped in-process (lossless
+/// segment/chunk rewriting); container formats remux through FFmpeg so
+/// cancellation and progress work uniformly.
+fn run_metadata_job(
+    job: &Job,
+    cancel: &AtomicBool,
+    event_tx: &Sender<EngineEvent>,
+    ffmpeg: Option<&FfmpegBin>,
+) -> Result<()> {
+    let ext = job
+        .input
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "mp4" | "mov" | "avif" => {
+            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
+            let args = metadata::remux_args(&job.input, &job.output);
+            run_ffmpeg_argv(job, cancel, event_tx, bin, args)
         }
-        other => Err(format!("unknown editor: {other}")),
+        _ => metadata::strip(&job.input, &job.output, cancel).map(|_report| ()),
     }
 }
 
@@ -292,16 +293,16 @@ pub(crate) fn run_ffmpeg_argv(
     event_tx: &Sender<EngineEvent>,
     bin: &FfmpegBin,
     args: Vec<String>,
-) -> Result<(), String> {
+) -> Result<()> {
     let duration = ffmpeg::probe_duration(&bin.ffprobe, &job.input).unwrap_or(0.0);
     let mut child = ffmpeg::spawn_monitored(&bin.ffmpeg, &args, duration)
-        .map_err(|e| format!("failed to start FFmpeg: {e}"))?;
+        .map_err(|e| Error::FfmpegFailed(format!("failed to start: {e}")))?;
 
     loop {
         if cancel.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.finish();
-            return Err("cancelled".to_string());
+            return Err(Error::Cancelled);
         }
         if let Some(fraction) = child.poll_progress() {
             let _ = event_tx.send(EngineEvent::Progress {
@@ -312,11 +313,13 @@ pub(crate) fn run_ffmpeg_argv(
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(format!("failed while waiting on FFmpeg: {e}")),
+            Err(e) => return Err(Error::FfmpegFailed(format!("wait failed: {e}"))),
         }
     }
 
-    let (status, tail) = child.finish();
+    let (status, tail) = child
+        .finish()
+        .map_err(|e| Error::FfmpegFailed(format!("wait failed: {e}")))?;
     if status.success() {
         let _ = event_tx.send(EngineEvent::Progress {
             job_id: job.id,
@@ -324,7 +327,7 @@ pub(crate) fn run_ffmpeg_argv(
         });
         Ok(())
     } else {
-        Err(format!("FFmpeg failed:\n{}", tail.join("\n")))
+        Err(Error::FfmpegFailed(tail.join("\n")))
     }
 }
 
@@ -335,10 +338,14 @@ pub fn build_job(
     input: &Path,
     options: Options,
     output_dir: Option<&Path>,
-) -> Result<Job, String> {
-    let tool = find_tool(tool_id).ok_or_else(|| format!("unknown tool: {tool_id}"))?;
+) -> Result<Job> {
+    let tool = find_tool(tool_id)
+        .ok_or_else(|| Error::InvalidInput(format!("unknown tool: {tool_id}")))?;
     if !input.is_file() {
-        return Err(format!("input file not found: {}", input.display()));
+        return Err(Error::InvalidInput(format!(
+            "input file not found: {}",
+            input.display()
+        )));
     }
     let ext = input
         .extension()
@@ -346,7 +353,10 @@ pub fn build_job(
         .unwrap_or("")
         .to_lowercase();
     if !tool.input_formats.iter().any(|f| *f == ext) {
-        return Err(format!("'{}' does not accept .{} files", tool.title, ext));
+        return Err(Error::InvalidInput(format!(
+            "'{}' does not accept .{} files",
+            tool.title, ext
+        )));
     }
     let (dir, _warning) = resolve_output_dir(output_dir, tool)?;
     let output = if tool.id == "video-to-frames" {
@@ -367,34 +377,13 @@ pub fn build_job(
     Ok(Job::new(0, tool_id, input.to_path_buf(), output, options))
 }
 
-/// Collision-free directory for extracted frames: `<stem>_frames`,
-/// appending `-1`, `-2`, ... when taken.
-fn unique_frames_dir(dir: &Path, input: &Path) -> PathBuf {
-    let stem = input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("frames");
-    for i in 0..1000u32 {
-        let name = if i == 0 {
-            format!("{stem}_frames")
-        } else {
-            format!("{stem}_frames-{i}")
-        };
-        let candidate = dir.join(&name);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    dir.join(format!("{stem}_frames-{}", std::process::id()))
-}
-
 /// Resolve the output directory: user-chosen, else the media-type default,
 /// else `Downloads/FormatShift`. Returns the directory and an optional
 /// warning to show the user.
 pub fn resolve_output_dir(
     requested: Option<&Path>,
     tool: &Tool,
-) -> Result<(PathBuf, Option<String>), String> {
+) -> Result<(PathBuf, Option<String>)> {
     if let Some(dir) = requested {
         if ensure_writable(dir).is_ok() {
             return Ok((dir.to_path_buf(), None));
@@ -423,7 +412,7 @@ pub fn resolve_output_dir(
             )),
         ));
     }
-    Err("no writable output folder found".to_string())
+    Err(Error::NoWritableOutput)
 }
 
 fn ensure_writable(dir: &Path) -> std::io::Result<()> {
@@ -485,11 +474,38 @@ pub fn unique_output_path(dir: &Path, input: &Path, out_ext: &str) -> PathBuf {
     dir.join(format!("{stem}-{}.{out_ext}", std::process::id()))
 }
 
+/// Collision-free directory for extracted frames: `<stem>_frames`,
+/// appending `-1`, `-2`, ... when taken.
+fn unique_frames_dir(dir: &Path, input: &Path) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("frames");
+    for i in 0..1000u32 {
+        let name = if i == 0 {
+            format!("{stem}_frames")
+        } else {
+            format!("{stem}_frames-{i}")
+        };
+        let candidate = dir.join(&name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}_frames-{}", std::process::id()))
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
+}
+
+/// Remove a partial output file or directory (frames jobs output a folder).
+fn cleanup_output(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(path);
 }
 
 #[cfg(test)]
@@ -539,7 +555,10 @@ mod tests {
         let input = dir.join("song.mp3");
         std::fs::write(&input, b"x").unwrap();
         let err = build_job("mp4-to-gif", &input, Options::new(), Some(&dir)).unwrap_err();
-        assert!(err.contains("does not accept"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("does not accept"),
+            "unexpected: {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

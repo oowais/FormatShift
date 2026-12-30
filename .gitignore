@@ -26,6 +26,7 @@ rustc-ice-*.txt
 # Bundled binaries are fetched by a setup script, never committed
 /binaries/*
 !/binaries/fetch_binaries.sh
+!/binaries/fetch_binaries.ps1
 !/binaries/README.md
 
 # Generated test samples

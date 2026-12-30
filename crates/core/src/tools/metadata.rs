@@ -12,15 +12,18 @@
 //! * WebP: EXIF/XMP RIFF chunks are dropped (VP8X feature flags cleared);
 //!   image chunks stay byte-identical.
 //! * MP4/MOV/AVIF: container remux via the bundled FFmpeg
-//!   (`-map_metadata -1 -c copy`).
+//!   (`-map_metadata -1 -c copy`), driven by the engine so cancellation and
+//!   progress work uniformly — see [`remux_args`].
 //! * HEIC: no lossless strip is available (FFmpeg has no HEIC muxer); a
 //!   readable warning is returned instead, per the spec's
 //!   warn-before-proceeding rule.
 
+use crate::error::{Error, Result};
 use crate::ffmpeg::FfmpegBin;
 use std::io::BufReader;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One piece of metadata found in a file.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,75 +42,104 @@ pub struct StripReport {
 }
 
 /// Inspect a file's metadata. `ffmpeg` is needed for MP4/MOV container tags.
-pub fn inspect(input: &Path, ffmpeg: Option<&FfmpegBin>) -> Result<Vec<MetadataField>, String> {
+pub fn inspect(input: &Path, ffmpeg: Option<&FfmpegBin>) -> Result<Vec<MetadataField>> {
     let ext = extension(input);
     match ext.as_str() {
         "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif" | "avif" => inspect_image(input, &ext),
         "mp4" | "mov" => {
-            let bin = ffmpeg.ok_or("FFmpeg not found; cannot inspect container tags")?;
+            let bin = ffmpeg.ok_or(Error::FfmpegNotFound)?;
             inspect_container(input, bin)
         }
-        other => Err(format!("metadata inspection is not supported for .{other} files")),
+        other => Err(Error::Unsupported(format!(
+            "metadata inspection is not supported for .{other} files"
+        ))),
     }
 }
 
+/// Argument list for stripping container metadata by remuxing through
+/// FFmpeg (streams are copied, never re-encoded). The engine runs these
+/// args through its monitored spawner so cancellation and progress work.
+pub fn remux_args(input: &Path, output: &Path) -> Vec<String> {
+    vec![
+        "-i".into(),
+        input.to_string_lossy().to_string(),
+        "-map_metadata".into(),
+        "-1".into(),
+        "-c".into(),
+        "copy".into(),
+        "-fflags".into(),
+        "+bitexact".into(),
+        output.to_string_lossy().to_string(),
+    ]
+}
+
 /// Strip metadata losslessly into `output` (never the input itself).
-pub fn strip(
-    input: &Path,
-    output: &Path,
-    ffmpeg: Option<&FfmpegBin>,
-) -> Result<StripReport, String> {
+///
+/// Handles the in-process formats (JPG, PNG, WebP). Container formats
+/// (MP4/MOV/AVIF) go through the engine's remux path ([`remux_args`]);
+/// HEIC returns a readable warning without touching the file. Cancellation
+/// is checked between units of work.
+pub fn strip(input: &Path, output: &Path, cancel: &AtomicBool) -> Result<StripReport> {
     if input == output {
-        return Err("refusing to overwrite the input file".to_string());
+        return Err(Error::InvalidInput(
+            "refusing to overwrite the input file".to_string(),
+        ));
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Error::Cancelled);
     }
     let ext = extension(input);
-    match ext.as_str() {
+    let report = match ext.as_str() {
         "jpg" | "jpeg" => {
-            let data = std::fs::read(input).map_err(|e| e.to_string())?;
+            let data = std::fs::read(input)?;
             let (stripped, removed) = strip_jpeg(&data)?;
-            std::fs::write(output, stripped).map_err(|e| e.to_string())?;
-            Ok(StripReport {
+            std::fs::write(output, stripped)?;
+            StripReport {
                 removed,
                 warnings: Vec::new(),
-            })
+            }
         }
         "png" => {
-            let data = std::fs::read(input).map_err(|e| e.to_string())?;
+            let data = std::fs::read(input)?;
             let (stripped, removed) = strip_png(&data)?;
-            std::fs::write(output, stripped).map_err(|e| e.to_string())?;
-            Ok(StripReport {
+            std::fs::write(output, stripped)?;
+            StripReport {
                 removed,
                 warnings: Vec::new(),
-            })
+            }
         }
         "webp" => {
-            let data = std::fs::read(input).map_err(|e| e.to_string())?;
+            let data = std::fs::read(input)?;
             let (stripped, removed) = strip_webp(&data)?;
-            std::fs::write(output, stripped).map_err(|e| e.to_string())?;
-            Ok(StripReport {
+            std::fs::write(output, stripped)?;
+            StripReport {
                 removed,
                 warnings: Vec::new(),
-            })
+            }
+        }
+        "heic" | "heif" => {
+            return Err(Error::Unsupported(
+                "Lossless metadata removal for HEIC is not supported yet (no HEIF muxer is \
+                 available). The file was not modified; its metadata is still intact."
+                    .to_string(),
+            ))
         }
         "mp4" | "mov" | "avif" => {
-            let bin = ffmpeg.ok_or("FFmpeg not found; cannot strip container metadata")?;
-            remux_strip(input, output, bin)?;
-            Ok(StripReport {
-                removed: vec!["container metadata".to_string()],
-                warnings: if ext == "avif" {
-                    vec!["AVIF was remuxed: non-image items (EXIF/XMP) are dropped, image data is copied unchanged.".to_string()]
-                } else {
-                    Vec::new()
-                },
-            })
+            return Err(Error::Unsupported(
+                "container formats are stripped through the engine's remux path".to_string(),
+            ))
         }
-        "heic" | "heif" => Err(
-            "Lossless metadata removal for HEIC is not supported yet (no HEIF muxer is \
-             available). The file was not modified; its metadata is still intact."
-                .to_string(),
-        ),
-        other => Err(format!("metadata stripping is not supported for .{other} files")),
+        other => {
+            return Err(Error::Unsupported(format!(
+                "metadata stripping is not supported for .{other} files"
+            )))
+        }
+    };
+    if cancel.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(output);
+        return Err(Error::Cancelled);
     }
+    Ok(report)
 }
 
 fn extension(input: &Path) -> String {
@@ -122,9 +154,9 @@ fn extension(input: &Path) -> String {
 // Inspection
 // ---------------------------------------------------------------------------
 
-fn inspect_image(input: &Path, ext: &str) -> Result<Vec<MetadataField>, String> {
+fn inspect_image(input: &Path, ext: &str) -> Result<Vec<MetadataField>> {
     let mut fields = Vec::new();
-    let file = std::fs::File::open(input).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(input)?;
     let mut reader = BufReader::new(file);
     match exif::Reader::new().read_from_container(&mut reader) {
         Ok(exif) => {
@@ -154,7 +186,7 @@ fn inspect_image(input: &Path, ext: &str) -> Result<Vec<MetadataField>, String> 
         }
     }
 
-    let data = std::fs::read(input).map_err(|e| e.to_string())?;
+    let data = std::fs::read(input)?;
     match ext {
         "jpg" | "jpeg" => {
             if find_subslice(&data, b"http://ns.adobe.com/xap/1.0/").is_some() {
@@ -190,7 +222,7 @@ fn inspect_image(input: &Path, ext: &str) -> Result<Vec<MetadataField>, String> 
 }
 
 /// Read PNG tEXt/iTXt/zTXt chunks into fields.
-fn png_text_fields(data: &[u8]) -> Result<Vec<MetadataField>, String> {
+fn png_text_fields(data: &[u8]) -> Result<Vec<MetadataField>> {
     let mut fields = Vec::new();
     for chunk in PngChunks::new(data)? {
         let (kind, payload, _raw) = chunk?;
@@ -252,7 +284,7 @@ fn png_text_fields(data: &[u8]) -> Result<Vec<MetadataField>, String> {
     Ok(fields)
 }
 
-fn inspect_container(input: &Path, bin: &FfmpegBin) -> Result<Vec<MetadataField>, String> {
+fn inspect_container(input: &Path, bin: &FfmpegBin) -> Result<Vec<MetadataField>> {
     let output = Command::new(&bin.ffprobe)
         .args([
             "-v",
@@ -263,8 +295,7 @@ fn inspect_container(input: &Path, bin: &FfmpegBin) -> Result<Vec<MetadataField>
             "default=noprint_wrappers=1",
         ])
         .arg(input)
-        .output()
-        .map_err(|e| format!("failed to run ffprobe: {e}"))?;
+        .output()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut fields = Vec::new();
     for line in text.lines() {
@@ -327,19 +358,19 @@ fn is_sensitive_container_key(key: &str) -> bool {
 
 /// Remove EXIF/XMP APP1, IPTC APP13 and COM segments from a JPEG.
 /// Scan data (SOS onward) is copied byte-identical.
-pub fn strip_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+pub fn strip_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-        return Err("not a JPEG file".to_string());
+        return Err(Error::Decode("not a JPEG file".to_string()));
     }
     let mut out = vec![0xFF, 0xD8];
     let mut removed = Vec::new();
     let mut pos = 2usize;
     loop {
         if pos + 2 > data.len() {
-            return Err("truncated JPEG".to_string());
+            return Err(Error::Decode("truncated JPEG".to_string()));
         }
         if data[pos] != 0xFF {
-            return Err("invalid JPEG marker stream".to_string());
+            return Err(Error::Decode("invalid JPEG marker stream".to_string()));
         }
         let marker = data[pos + 1];
         match marker {
@@ -356,11 +387,11 @@ pub fn strip_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
                 // SOS: copy the header, then the rest of the file verbatim
                 // (entropy-coded data + EOI) — byte-identical image data.
                 if pos + 4 > data.len() {
-                    return Err("truncated JPEG SOS".to_string());
+                    return Err(Error::Decode("truncated JPEG SOS".to_string()));
                 }
                 let len = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as usize;
                 if len < 2 || pos + 2 + len > data.len() {
-                    return Err("truncated JPEG SOS".to_string());
+                    return Err(Error::Decode("truncated JPEG SOS".to_string()));
                 }
                 out.extend_from_slice(&data[pos..]);
                 break;
@@ -372,11 +403,11 @@ pub fn strip_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
             }
             _ => {
                 if pos + 4 > data.len() {
-                    return Err("truncated JPEG segment".to_string());
+                    return Err(Error::Decode("truncated JPEG segment".to_string()));
                 }
                 let len = u16::from_be_bytes([data[pos + 2], data[pos + 3]]) as usize;
                 if len < 2 || pos + 2 + len > data.len() {
-                    return Err("truncated JPEG segment".to_string());
+                    return Err(Error::Decode("truncated JPEG segment".to_string()));
                 }
                 let payload = &data[pos + 4..pos + 2 + len];
                 let drop = match marker {
@@ -409,10 +440,10 @@ pub fn strip_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
 
 /// Drop eXIf/tEXt/iTXt/zTXt chunks from a PNG. All other chunks —
 /// including IDAT — are copied byte-identical (CRC included).
-pub fn strip_png(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+pub fn strip_png(data: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
     if !data.starts_with(SIGNATURE) {
-        return Err("not a PNG file".to_string());
+        return Err(Error::Decode("not a PNG file".to_string()));
     }
     let mut out = SIGNATURE.to_vec();
     let mut removed = Vec::new();
@@ -434,9 +465,9 @@ pub fn strip_png(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
 
 /// Drop EXIF/XMP chunks from a WebP RIFF container and clear the VP8X
 /// feature flags. Image chunks are copied byte-identical.
-pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
-        return Err("not a WebP file".to_string());
+        return Err(Error::Decode("not a WebP file".to_string()));
     }
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(b"RIFF");
@@ -454,7 +485,7 @@ pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
         ]) as usize;
         let total = 8 + size + (size % 2); // chunks are padded to even sizes
         if pos + total > data.len() {
-            return Err("truncated WebP chunk".to_string());
+            return Err(Error::Decode("truncated WebP chunk".to_string()));
         }
         let chunk = &data[pos..pos + total];
         match fourcc {
@@ -475,26 +506,6 @@ pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
     Ok((out, removed))
 }
 
-/// Remux a container without metadata: streams are copied, not re-encoded.
-fn remux_strip(input: &Path, output: &Path, bin: &FfmpegBin) -> Result<(), String> {
-    let result = Command::new(&bin.ffmpeg)
-        .args(["-y", "-v", "error", "-i"])
-        .arg(input)
-        .args(["-map_metadata", "-1", "-c", "copy", "-fflags", "+bitexact"])
-        .arg(output)
-        .output()
-        .map_err(|e| format!("failed to run FFmpeg: {e}"))?;
-    if result.status.success() {
-        Ok(())
-    } else {
-        let _ = std::fs::remove_file(output);
-        Err(format!(
-            "FFmpeg remux failed: {}",
-            String::from_utf8_lossy(&result.stderr).trim()
-        ))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Small parsing helpers
 // ---------------------------------------------------------------------------
@@ -510,13 +521,11 @@ fn split_null(data: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&data[..pos], &data[pos + 1..]))
 }
 
-fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+fn inflate(data: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut decoder = flate2::read::ZlibDecoder::new(data);
     let mut out = Vec::new();
-    decoder
-        .read_to_end(&mut out)
-        .map_err(|e| format!("zlib decompress failed: {e}"))?;
+    decoder.read_to_end(&mut out)?;
     Ok(out)
 }
 
@@ -527,9 +536,9 @@ struct PngChunks<'a> {
 }
 
 impl<'a> PngChunks<'a> {
-    fn new(data: &'a [u8]) -> Result<Self, String> {
+    fn new(data: &'a [u8]) -> Result<Self> {
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err("not a PNG file".to_string());
+            return Err(Error::Decode("not a PNG file".to_string()));
         }
         Ok(PngChunks { data, pos: 8 })
     }
@@ -537,7 +546,7 @@ impl<'a> PngChunks<'a> {
 
 impl<'a> Iterator for PngChunks<'a> {
     /// Ok((type, payload, raw)) or Err on truncation; None at the end.
-    type Item = Result<(&'a [u8], &'a [u8], &'a [u8]), String>;
+    type Item = Result<(&'a [u8], &'a [u8], &'a [u8])>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.pos + 8 > self.data.len() {
@@ -551,7 +560,7 @@ impl<'a> Iterator for PngChunks<'a> {
         ]) as usize;
         let total = 12 + len;
         if self.pos + total > self.data.len() {
-            return Some(Err("truncated PNG chunk".to_string()));
+            return Some(Err(Error::Decode("truncated PNG chunk".to_string())));
         }
         let kind = &self.data[self.pos + 4..self.pos + 8];
         let payload = &self.data[self.pos + 8..self.pos + 8 + len];

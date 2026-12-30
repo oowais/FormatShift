@@ -6,6 +6,7 @@
 //! message rather than failing the suite.
 
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
+use formatshift_core::error::Error;
 use formatshift_core::ffmpeg;
 use formatshift_core::registry::find_tool;
 use formatshift_core::tools::convert;
@@ -249,8 +250,15 @@ impl Ctx {
 
         // PDF fixture: produced by our own JPG → PDF converter.
         let tool = find_tool("jpg-to-pdf").unwrap();
-        let success = convert::run_document_tool(tool, &p("image.jpg"), &p("doc.pdf"), &Options::new())
-            .is_ok();
+        let job = formatshift_core::types::Job::new(
+            0,
+            "jpg-to-pdf",
+            p("image.jpg"),
+            p("doc.pdf"),
+            Options::new(),
+        );
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let success = convert::run_document_tool(tool, &job, &cancel).is_ok();
         ok("doc.pdf", success);
 
         self.available = available;
@@ -301,13 +309,13 @@ fn minimal_psd(w: u32, h: u32) -> Vec<u8> {
 // Engine driver
 // ---------------------------------------------------------------------------
 
-fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, String> {
+fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, Error> {
     let out_dir = ctx.dir.join(format!(
         "out-{}-{}",
         std::process::id(),
         OUT_COUNTER.fetch_add(1, Ordering::SeqCst)
     ));
-    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&out_dir).map_err(Error::Io)?;
     let (engine, events) = Engine::new(2);
     let job_id = engine.submit(tool_id, input, options, Some(&out_dir))?;
     let result = wait_for_job(&events, job_id);
@@ -315,16 +323,16 @@ fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<
     result
 }
 
-fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, String> {
+fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, Error> {
     loop {
         match events
             .recv_timeout(Duration::from_secs(120))
-            .map_err(|e| format!("timed out waiting for job {job_id}: {e}"))?
+            .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
             EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
-                    JobOutcome::Cancelled => Err("job was cancelled".to_string()),
+                    JobOutcome::Cancelled => Err(Error::Cancelled),
                     JobOutcome::Failed(e) => Err(e),
                 };
             }
@@ -446,9 +454,16 @@ fn all_48_converters_run_green() {
         }
     }
 
-    for s in &skipped {
-        eprintln!("skipped: {s}");
-    }
+    // Skipped samples are reported explicitly, never silently.
+    eprintln!(
+        "integration samples skipped: {} {}",
+        skipped.len(),
+        if skipped.is_empty() {
+            String::new()
+        } else {
+            format!("-> {}", skipped.join(", "))
+        }
+    );
     assert!(
         failures.is_empty(),
         "{} converter(s) failed:\n{}",
@@ -585,4 +600,39 @@ fn originals_are_never_modified() {
     assert!(out.is_file());
     let after = std::fs::read(&input).unwrap();
     assert_eq!(before, after, "input file was modified");
+}
+
+/// MD5 of the copied video stream, to prove remux vs re-encode.
+fn video_stream_md5(ctx: &Ctx, path: &Path) -> String {
+    let output = Command::new(&ctx.ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v", "-c", "copy", "-f", "md5", "-"])
+        .output()
+        .expect("run ffmpeg");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[test]
+fn compatible_conversions_remux_without_reencoding() {
+    let ctx = shared();
+    // video.mov is a stream copy of video.mp4 (h264 + aac), so mov-to-mp4
+    // must plan a remux: the video stream data stays byte-identical.
+    let input = ctx.path("video.mov");
+    let out = run_tool(ctx, "mov-to-mp4", &input, Options::new()).expect("conversion");
+    assert_eq!(
+        video_stream_md5(ctx, &input),
+        video_stream_md5(ctx, &out),
+        "remux must copy the video stream unchanged"
+    );
+
+    // webm-to-mp4 cannot remux (VP9 does not fit MP4): the stream is
+    // re-encoded and therefore differs.
+    let webm = ctx.path("video.webm");
+    let out = run_tool(ctx, "webm-to-mp4", &webm, Options::new()).expect("conversion");
+    assert_ne!(
+        video_stream_md5(ctx, &webm),
+        video_stream_md5(ctx, &out),
+        "incompatible codecs must be re-encoded"
+    );
 }

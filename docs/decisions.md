@@ -79,3 +79,27 @@ JPG (segment rewrite), PNG (chunk filter) and WebP (RIFF chunk filter with
 VP8X flag clearing) strippers are original implementations; tests prove
 losslessness by byte-comparing scan data / IDAT / image chunks and decoded
 pixels before and after.
+
+## Hardening pass — engineering rules from the phase 1-2 review
+
+Implemented as its own commit after the reviewer added rules to AGENTS.md:
+
+- **Structured errors**: all core APIs return `error::Error` (thiserror
+  enum); cancellation is `Error::Cancelled`, never a string sentinel.
+- **No panics in library code**: poisoned locks are recovered
+  (`into_inner`), process-wait and pipe errors are returned, `demultiply`
+  returns a Result. Verified by grep: zero `unwrap`/`expect` outside
+  `#[cfg(test)]`.
+- **Pinned binaries**: Linux pinned to BtbN `autobuild-2026-12-29-12-42`
+  (SHA256 committed), macOS to evermeet 9.1 (SHA256 computed from the
+  pinned archives, committed); added `fetch_binaries.ps1` for Windows.
+  Scripts fail closed on hash mismatch.
+- **CI**: `.github/workflows/ci.yml` runs `cargo test --workspace` on
+  windows-latest and ubuntu-latest, fetching pinned FFmpeg first.
+- **Remux before re-encode**: `ffprobe` stream probing +
+  `convert::plan_remux` decide stream-copy vs re-encode per tool; proven by
+  a test comparing stream MD5s (remux identical, re-encode different).
+  `mp4-to-avi` is excluded (its purpose is legacy re-encoding).
+- **Cancellation everywhere**: image, document, editor, metadata and frames
+  jobs check the cancel flag between units of work (pages, frames,
+  decode/encode steps), not only FFmpeg jobs.

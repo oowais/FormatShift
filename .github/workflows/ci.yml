@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Pinned binaries only: the fetch scripts verify SHA256 before use.
+      # Integration tests report skipped samples explicitly in the log.
+      - name: Fetch pinned FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./binaries/fetch_binaries.ps1
+
+      - name: Fetch pinned FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sh binaries/fetch_binaries.sh
+
+      - name: Build
+        run: cargo build --workspace
+
+      - name: Test
+        run: cargo test --workspace

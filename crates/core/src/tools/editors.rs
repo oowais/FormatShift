@@ -5,11 +5,13 @@
 //! pixels with the `image` crate. AI upscale is wired in during the upscaler
 //! phase.
 
-use crate::ffmpeg::MediaInfo;
+use crate::error::{Error, Result};
+use crate::ffmpeg::StreamInfo;
 use crate::tools::convert;
-use crate::types::{AspectMode, Options, OptionsExt};
+use crate::types::{AspectMode, Job, Options, OptionsExt};
 use image::RgbaImage;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ---------------------------------------------------------------------------
 // Video editor
@@ -21,8 +23,8 @@ pub fn build_video_editor_args(
     input: &Path,
     output: &Path,
     options: &Options,
-    info: &MediaInfo,
-) -> Result<Vec<String>, String> {
+    info: &StreamInfo,
+) -> Result<Vec<String>> {
     let in_s = input.to_string_lossy().to_string();
     let out_s = output.to_string_lossy().to_string();
     let mut args: Vec<String> = vec!["-i".into(), in_s];
@@ -41,7 +43,9 @@ pub fn build_video_editor_args(
     if let Some((ratio, mode)) = options.aspect("aspect") {
         if ratio != "original" {
             if info.width == 0 || info.height == 0 {
-                return Err("cannot determine input dimensions for aspect change".into());
+                return Err(Error::InvalidInput(
+                    "cannot determine input dimensions for aspect change".into(),
+                ));
             }
             let (rw, rh) = parse_ratio(&ratio)?;
             match mode {
@@ -94,18 +98,18 @@ pub fn build_video_editor_args(
 }
 
 /// Parse "16:9" into (16, 9).
-fn parse_ratio(ratio: &str) -> Result<(u32, u32), String> {
+fn parse_ratio(ratio: &str) -> Result<(u32, u32)> {
     let (w, h) = ratio
         .split_once(':')
-        .ok_or_else(|| format!("invalid aspect ratio: {ratio}"))?;
+        .ok_or_else(|| Error::InvalidOption(format!("invalid aspect ratio: {ratio}")))?;
     let w: u32 = w
         .parse()
-        .map_err(|_| format!("invalid aspect ratio: {ratio}"))?;
+        .map_err(|_| Error::InvalidOption(format!("invalid aspect ratio: {ratio}")))?;
     let h: u32 = h
         .parse()
-        .map_err(|_| format!("invalid aspect ratio: {ratio}"))?;
+        .map_err(|_| Error::InvalidOption(format!("invalid aspect ratio: {ratio}")))?;
     if w == 0 || h == 0 {
-        return Err(format!("invalid aspect ratio: {ratio}"));
+        return Err(Error::InvalidOption(format!("invalid aspect ratio: {ratio}")));
     }
     Ok((w, h))
 }
@@ -145,8 +149,8 @@ pub fn build_audio_cropper_args(
     input: &Path,
     output: &Path,
     options: &Options,
-    info: &MediaInfo,
-) -> Result<Vec<String>, String> {
+    info: &StreamInfo,
+) -> Result<Vec<String>> {
     let in_s = input.to_string_lossy().to_string();
     let out_s = output.to_string_lossy().to_string();
     let mut args: Vec<String> = vec!["-i".into(), in_s];
@@ -166,7 +170,9 @@ pub fn build_audio_cropper_args(
     let fade_out = options.flag("fade_out", false);
     if fade_in || fade_out {
         if segment <= 0.0 {
-            return Err("cannot determine segment duration for fades".into());
+            return Err(Error::InvalidOption(
+                "cannot determine segment duration for fades".into(),
+            ));
         }
         let d = segment.min(2.0) / 2.0;
         let mut filters: Vec<String> = Vec::new();
@@ -212,19 +218,24 @@ fn audio_codec_args(ext: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 /// Run the image resizer: scale (percent or exact dimensions), aspect ratio
-/// with cropped / blurred-edges / white-bars modes.
-pub fn run_image_resizer(input: &Path, output: &Path, options: &Options) -> Result<(), String> {
+/// with cropped / blurred-edges / white-bars modes. Checks cancellation
+/// between units of work.
+pub fn run_image_resizer(job: &Job, cancel: &AtomicBool) -> Result<()> {
+    let options = &job.options;
+    let input = &job.input;
+    let output = &job.output;
     let upscale = options.choice("upscale", "none");
     if upscale != "none" {
-        return Err(
+        return Err(Error::Unsupported(
             "AI upscale is not wired up yet (arrives with the upscaler phase)".into(),
-        );
+        ));
     }
 
+    check_cancel(cancel)?;
     let img = convert::decode_image(input, None)?;
     let (iw, ih) = (img.width(), img.height());
     if iw == 0 || ih == 0 {
-        return Err("input image has zero dimensions".into());
+        return Err(Error::Decode("input image has zero dimensions".into()));
     }
 
     // Target dimensions: exact width/height win over the scale slider.
@@ -251,6 +262,7 @@ pub fn run_image_resizer(input: &Path, output: &Path, options: &Options) -> Resu
     };
 
     let mut out = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Lanczos3);
+    check_cancel(cancel)?;
 
     if let Some((ratio, mode)) = options.aspect("aspect") {
         if ratio != "original" {
@@ -258,8 +270,17 @@ pub fn run_image_resizer(input: &Path, output: &Path, options: &Options) -> Resu
             out = apply_aspect(&out, rw, rh, mode);
         }
     }
+    check_cancel(cancel)?;
 
     convert::encode_image_by_ext(&out, output, options.number("quality", 90.0))
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::SeqCst) {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// Largest (w, h) with the input's aspect ratio that fits in (bw, bh).

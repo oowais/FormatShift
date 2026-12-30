@@ -1,21 +1,27 @@
 //! Format converters.
 //!
 //! * `ToolKind::Ffmpeg` (video/audio): pure argument builders, executed by
-//!   the engine through the bundled FFmpeg binary.
+//!   the engine through the bundled FFmpeg binary. When the input's codecs
+//!   fit the target container, the builder plans a stream copy (remux)
+//!   instead of a re-encode — no generation loss.
 //! * `ToolKind::Image`: Rust codecs (`image`, `resvg`, `psd` crates); HEIC,
 //!   AVIF and lossy WebP go through the bundled FFmpeg binary, which keeps
 //!   the app free of native library dependencies.
 //! * `ToolKind::Document`: an original minimal PDF writer (image → PDF) and
 //!   the pure-Rust `hayro` renderer (PDF → image).
+//!
+//! All functions return structured [`Error`]s and check the cancellation
+//! flag between units of work.
 
-use crate::ffmpeg;
+use crate::error::{Error, Result};
+use crate::ffmpeg::{self, StreamInfo};
 use crate::tools::pdf::{self, ImageEntry, ImageKind, PageSize};
-use crate::types::{Options, OptionsExt, Tool};
+use crate::types::{Category, Job, Options, OptionsExt, Tool};
 use image::{ImageEncoder, RgbaImage};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
 // FFmpeg argument builders
@@ -24,17 +30,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Build the FFmpeg argument list for a `ToolKind::Ffmpeg` tool.
 ///
 /// The returned args start at `-i` (global flags like `-y`/`-progress` are
-/// prepended by the spawner) and end with the output path.
+/// prepended by the spawner) and end with the output path. When `streams`
+/// is provided and the input codecs fit the target container, a stream-copy
+/// (remux) plan is returned instead of a re-encode.
 pub fn build_ffmpeg_args(
     tool: &Tool,
     input: &Path,
     output: &Path,
     options: &Options,
-) -> Result<Vec<String>, String> {
+    streams: Option<&StreamInfo>,
+) -> Result<Vec<String>> {
     let in_s = input.to_string_lossy().to_string();
     let out_s = output.to_string_lossy().to_string();
-    let mut args: Vec<String> = Vec::new();
 
+    if let Some(streams) = streams {
+        if plan_remux(tool, streams) {
+            return Ok(remux_args(tool, &in_s, &out_s));
+        }
+    }
+
+    let mut args: Vec<String> = Vec::new();
     match tool.id {
         // -- Video → H.264 container (MP4/MOV/MKV) --------------------------
         "mov-to-mp4" | "mkv-to-mp4" | "avi-to-mp4" | "webm-to-mp4" | "wmv-to-mp4"
@@ -182,7 +197,11 @@ pub fn build_ffmpeg_args(
                 vorbis_q(options).into(),
             ]);
         }
-        other => return Err(format!("no FFmpeg argument builder for tool '{other}'")),
+        other => {
+            return Err(Error::Unsupported(format!(
+                "no FFmpeg argument builder for tool '{other}'"
+            )))
+        }
     }
 
     // Metadata policy: strip by default; keep basic tags for music files
@@ -194,6 +213,59 @@ pub fn build_ffmpeg_args(
 
     args.push(out_s);
     Ok(args)
+}
+
+/// Decide whether a tool can stream-copy instead of re-encoding.
+///
+/// Only video container-to-container tools are considered; audio tools
+/// always change codec, and `mp4-to-avi` deliberately re-encodes to legacy
+/// codecs even when the input would fit the container.
+pub fn plan_remux(tool: &Tool, streams: &StreamInfo) -> bool {
+    if tool.category != Category::Video || tool.id == "mp4-to-avi" {
+        return false;
+    }
+    let Some(vcodec) = streams.video_codec.as_deref() else {
+        return false;
+    };
+    let video_ok = match tool.output_format {
+        "mp4" | "mov" => matches!(vcodec, "h264" | "hevc" | "mpeg4"),
+        "mkv" => matches!(
+            vcodec,
+            "h264" | "hevc" | "vp8" | "vp9" | "av1" | "mpeg4" | "mpeg2video"
+        ),
+        "avi" => matches!(vcodec, "mpeg4" | "h264" | "mjpeg"),
+        "webm" => matches!(vcodec, "vp8" | "vp9" | "av1"),
+        _ => false,
+    };
+    if !video_ok {
+        return false;
+    }
+    match streams.audio_codec.as_deref() {
+        None => true,
+        Some(a) => match tool.output_format {
+            "mp4" | "mov" => matches!(a, "aac" | "alac"),
+            "mkv" => matches!(
+                a,
+                "aac" | "mp3" | "opus" | "vorbis" | "flac" | "ac3" | "pcm_s16le"
+            ),
+            "avi" => matches!(a, "mp3" | "pcm_s16le" | "ac3"),
+            "webm" => matches!(a, "opus" | "vorbis"),
+            _ => false,
+        },
+    }
+}
+
+/// Argument list for a stream copy: same codecs, new container.
+fn remux_args(tool: &Tool, in_s: &str, out_s: &str) -> Vec<String> {
+    let mut args = vec!["-i".into(), in_s.to_string(), "-c".into(), "copy".into()];
+    if tool.output_format == "mp4" || tool.output_format == "mov" {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    if input_is_video_container(tool) {
+        args.extend(["-map_metadata".into(), "-1".into()]);
+    }
+    args.push(out_s.to_string());
+    args
 }
 
 fn input_is_video_container(tool: &Tool) -> bool {
@@ -261,19 +333,21 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_path(ext: &str) -> PathBuf {
     let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
-    std::env::temp_dir().join(format!(
-        "formatshift-{}-{n}.{ext}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("formatshift-{}-{n}.{ext}", std::process::id()))
 }
 
-/// Run an image converter end to end.
-pub fn run_image_tool(
-    tool: &Tool,
-    input: &Path,
-    output: &Path,
-    options: &Options,
-) -> Result<(), String> {
+fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::SeqCst) {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Run an image converter end to end, checking cancellation between the
+/// decode and encode units of work.
+pub fn run_image_tool(tool: &Tool, job: &Job, cancel: &AtomicBool) -> Result<()> {
+    let options = &job.options;
     let svg_width = if tool.id == "svg-to-png" {
         match options.choice("size", "original").as_str() {
             "original" => None,
@@ -282,19 +356,23 @@ pub fn run_image_tool(
     } else {
         None
     };
-    let img = decode_image(input, svg_width)?;
+    check_cancel(cancel)?;
+    let img = decode_image(&job.input, svg_width)?;
+    check_cancel(cancel)?;
     let quality = options.number("quality", 90.0);
     match tool.output_format {
-        "jpg" => encode_jpg(&img, output, quality),
-        "png" => encode_png(&img, output),
-        "webp" => encode_webp(&img, output, quality),
-        "ico" => encode_ico(&img, output, &options.choice("sizes", "all")),
-        other => Err(format!("unsupported image output format: {other}")),
+        "jpg" => encode_jpg(&img, &job.output, quality),
+        "png" => encode_png(&img, &job.output),
+        "webp" => encode_webp(&img, &job.output, quality),
+        "ico" => encode_ico(&img, &job.output, &options.choice("sizes", "all")),
+        other => Err(Error::Unsupported(format!(
+            "unsupported image output format: {other}"
+        ))),
     }
 }
 
 /// Decode any supported input to an RGBA image.
-pub(crate) fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaImage, String> {
+pub(crate) fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaImage> {
     let ext = input
         .extension()
         .and_then(|e| e.to_str())
@@ -307,24 +385,27 @@ pub(crate) fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaI
         // (native HEIF demuxer), keeping the app free of native libs.
         "heic" | "heif" | "avif" => decode_via_ffmpeg(input),
         _ => image::ImageReader::open(input)
-            .map_err(|e| format!("cannot open {}: {e}", input.display()))?
+            .map_err(Error::Io)?
             .with_guessed_format()
-            .map_err(|e| format!("cannot read {}: {e}", input.display()))?
+            .map_err(|e| Error::Decode(format!("{}: {e}", input.display())))?
             .decode()
             .map(|img| img.to_rgba8())
-            .map_err(|e| format!("cannot decode {}: {e}", input.display())),
+            .map_err(|e| Error::Decode(format!("{}: {e}", input.display()))),
     }
 }
 
-fn decode_svg(input: &Path, target_width: Option<u32>) -> Result<RgbaImage, String> {
-    let data = std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+fn decode_svg(input: &Path, target_width: Option<u32>) -> Result<RgbaImage> {
+    let data = std::fs::read(input)?;
     let options = resvg::usvg::Options::default();
     let resolvers = resvg::usvg::Resolvers::default();
     let tree = resvg::usvg::Tree::from_data(&data, &options, &resolvers)
-        .map_err(|e| format!("invalid SVG {}: {e}", input.display()))?;
+        .map_err(|e| Error::Decode(format!("invalid SVG {}: {e}", input.display())))?;
     let size = tree.size();
     if size.width() <= 0.0 || size.height() <= 0.0 {
-        return Err(format!("SVG {} has no intrinsic size", input.display()));
+        return Err(Error::Decode(format!(
+            "SVG {} has no intrinsic size",
+            input.display()
+        )));
     }
     let scale = match target_width {
         Some(w) if w > 0 => w as f32 / size.width(),
@@ -332,32 +413,31 @@ fn decode_svg(input: &Path, target_width: Option<u32>) -> Result<RgbaImage, Stri
     };
     let width = (size.width() * scale).ceil() as u32;
     let height = (size.height() * scale).ceil() as u32;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
-        .ok_or_else(|| format!("SVG {} is too large to rasterize", input.display()))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
+        Error::Decode(format!("SVG {} is too large to rasterize", input.display()))
+    })?;
     resvg::render(
         &tree,
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
     // tiny-skia stores premultiplied RGBA; convert to straight alpha.
-    Ok(demultiply(pixmap.take(), width, height))
+    demultiply(pixmap.take(), width, height)
 }
 
-fn decode_psd(input: &Path) -> Result<RgbaImage, String> {
-    let data = std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+fn decode_psd(input: &Path) -> Result<RgbaImage> {
+    let data = std::fs::read(input)?;
     let psd = psd::Psd::from_bytes(&data)
-        .map_err(|e| format!("invalid PSD {}: {e}", input.display()))?;
+        .map_err(|e| Error::Decode(format!("invalid PSD {}: {e}", input.display())))?;
     let (width, height) = (psd.width(), psd.height());
-    RgbaImage::from_raw(width, height, psd.rgba())
-        .ok_or_else(|| format!("PSD {} has inconsistent dimensions", input.display()))
+    RgbaImage::from_raw(width, height, psd.rgba()).ok_or_else(|| {
+        Error::Decode(format!("PSD {} has inconsistent dimensions", input.display()))
+    })
 }
 
 /// Decode via the bundled FFmpeg binary (HEIC/AVIF containers).
-fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage, String> {
-    let bin = ffmpeg::discover().ok_or(
-        "FFmpeg not found; HEIC/AVIF decoding needs the bundled FFmpeg \
-         (run binaries/fetch_binaries.sh)",
-    )?;
+fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage> {
+    let bin = ffmpeg::discover().ok_or(Error::FfmpegNotFound)?;
     let tmp = temp_path("png");
     let result = Command::new(&bin.ffmpeg)
         .args(["-y", "-v", "error", "-i"])
@@ -368,24 +448,24 @@ fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage, String> {
         Ok(o) => o,
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("failed to run FFmpeg: {e}"));
+            return Err(Error::Io(e));
         }
     };
     if !output.status.success() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!(
+        return Err(Error::Decode(format!(
             "FFmpeg cannot decode {}: {}",
             input.display(),
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )));
     }
     let decoded = image::open(&tmp).map(|img| img.to_rgba8());
     let _ = std::fs::remove_file(&tmp);
-    decoded.map_err(|e| format!("cannot read decoded image: {e}"))
+    decoded.map_err(|e| Error::Decode(format!("cannot read decoded image: {e}")))
 }
 
 /// Convert premultiplied RGBA bytes to straight alpha.
-fn demultiply(data: Vec<u8>, width: u32, height: u32) -> RgbaImage {
+fn demultiply(data: Vec<u8>, width: u32, height: u32) -> Result<RgbaImage> {
     let mut out = Vec::with_capacity(data.len());
     for px in data.chunks_exact(4) {
         let a = px[3] as u16;
@@ -398,7 +478,8 @@ fn demultiply(data: Vec<u8>, width: u32, height: u32) -> RgbaImage {
             out.push(px[3]);
         }
     }
-    RgbaImage::from_raw(width, height, out).expect("demultiply keeps dimensions")
+    RgbaImage::from_raw(width, height, out)
+        .ok_or_else(|| Error::Internal("demultiply produced inconsistent dimensions".into()))
 }
 
 /// Composite RGBA onto a white background (for formats without alpha).
@@ -411,31 +492,38 @@ fn flatten_on_white(img: &RgbaImage) -> image::RgbImage {
     })
 }
 
-pub(crate) fn encode_jpg(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
+pub(crate) fn encode_jpg(img: &RgbaImage, output: &Path, quality: f64) -> Result<()> {
     let q = quality.clamp(1.0, 100.0).round() as u8;
     let rgb = flatten_on_white(img);
-    let file = std::fs::File::create(output)
-        .map_err(|e| format!("cannot create {}: {e}", output.display()))?;
+    let file = std::fs::File::create(output)?;
     let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(BufWriter::new(file), q);
     encoder
-        .write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
-        .map_err(|e| format!("JPEG encode failed: {e}"))
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| Error::Encode(format!("JPEG: {e}")))
 }
 
-pub(crate) fn encode_png(img: &RgbaImage, output: &Path) -> Result<(), String> {
-    let file = std::fs::File::create(output)
-        .map_err(|e| format!("cannot create {}: {e}", output.display()))?;
+pub(crate) fn encode_png(img: &RgbaImage, output: &Path) -> Result<()> {
+    let file = std::fs::File::create(output)?;
     let encoder = image::codecs::png::PngEncoder::new(BufWriter::new(file));
     encoder
-        .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
-        .map_err(|e| format!("PNG encode failed: {e}"))
+        .write_image(
+            img.as_raw(),
+            img.width(),
+            img.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| Error::Encode(format!("PNG: {e}")))
 }
 
 /// Lossy WebP via the bundled FFmpeg binary (the `image` crate only encodes
 /// lossless WebP).
-pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
-    let bin = ffmpeg::discover()
-        .ok_or("FFmpeg not found; WebP encoding needs the bundled FFmpeg")?;
+pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<()> {
+    let bin = ffmpeg::discover().ok_or(Error::FfmpegNotFound)?;
     let tmp = temp_path("png");
     encode_png(img, &tmp)?;
     let q = quality.clamp(0.0, 100.0).round().to_string();
@@ -448,33 +536,28 @@ pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Resul
     let _ = std::fs::remove_file(&tmp);
     match result {
         Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(format!(
-            "WebP encode failed: {}",
+        Ok(o) => Err(Error::Encode(format!(
+            "WebP: {}",
             String::from_utf8_lossy(&o.stderr).trim()
-        )),
-        Err(e) => Err(format!("failed to run FFmpeg: {e}")),
+        ))),
+        Err(e) => Err(Error::Io(e)),
     }
 }
 
 /// Write a Windows icon file. Original implementation: ICO container with
 /// PNG-compressed entries (Vista and later).
-pub(crate) fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<(), String> {
+pub(crate) fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<()> {
     let sizes: Vec<u32> = match sizes {
         "all" => vec![16, 32, 48, 64, 128, 256],
-        s => vec![
-            s.parse::<u32>()
-                .map_err(|_| format!("invalid icon size: {s}"))?,
-        ],
+        s => vec![s
+            .parse::<u32>()
+            .map_err(|_| Error::InvalidOption(format!("invalid icon size: {s}")))?],
     };
 
     let mut entries: Vec<(u32, Vec<u8>)> = Vec::new();
     for &size in &sizes {
-        let resized = image::imageops::resize(
-            img,
-            size,
-            size,
-            image::imageops::FilterType::Lanczos3,
-        );
+        let resized =
+            image::imageops::resize(img, size, size, image::imageops::FilterType::Lanczos3);
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
             .write_image(
@@ -483,7 +566,7 @@ pub(crate) fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<
                 size,
                 image::ExtendedColorType::Rgba8,
             )
-            .map_err(|e| format!("PNG encode for ICO failed: {e}"))?;
+            .map_err(|e| Error::Encode(format!("PNG for ICO: {e}")))?;
         entries.push((size, png));
     }
 
@@ -507,15 +590,12 @@ pub(crate) fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<
     for (_, png) in &entries {
         out.extend_from_slice(png);
     }
-    std::fs::write(output, out).map_err(|e| format!("cannot write {}: {e}", output.display()))
+    std::fs::write(output, out)?;
+    Ok(())
 }
 
 /// Encode an image to `output`, choosing the encoder from the file extension.
-pub(crate) fn encode_image_by_ext(
-    img: &RgbaImage,
-    output: &Path,
-    quality: f64,
-) -> Result<(), String> {
+pub(crate) fn encode_image_by_ext(img: &RgbaImage, output: &Path, quality: f64) -> Result<()> {
     let ext = output
         .extension()
         .and_then(|e| e.to_str())
@@ -528,8 +608,10 @@ pub(crate) fn encode_image_by_ext(
         "ico" => encode_ico(img, output, "all"),
         "bmp" | "tiff" | "tif" => image::DynamicImage::ImageRgba8(img.clone())
             .save(output)
-            .map_err(|e| format!("encode failed: {e}")),
-        other => Err(format!("unsupported image output format: {other}")),
+            .map_err(|e| Error::Encode(format!("{ext}: {e}"))),
+        other => Err(Error::Unsupported(format!(
+            "unsupported image output format: {other}"
+        ))),
     }
 }
 
@@ -537,13 +619,10 @@ pub(crate) fn encode_image_by_ext(
 // Document converters (ToolKind::Document)
 // ---------------------------------------------------------------------------
 
-/// Run a document converter end to end.
-pub fn run_document_tool(
-    tool: &Tool,
-    input: &Path,
-    output: &Path,
-    options: &Options,
-) -> Result<(), String> {
+/// Run a document converter end to end, checking cancellation between
+/// pages.
+pub fn run_document_tool(tool: &Tool, job: &Job, cancel: &AtomicBool) -> Result<()> {
+    let options = &job.options;
     match tool.id {
         "jpg-to-pdf" | "png-to-pdf" | "heic-to-pdf" => {
             let page = match options.choice("page", "fit").as_str() {
@@ -551,39 +630,47 @@ pub fn run_document_tool(
                 "letter" => PageSize::Letter,
                 _ => PageSize::Fit,
             };
+            check_cancel(cancel)?;
             let entry = if tool.id == "jpg-to-pdf" {
-                jpeg_entry(input)?
+                jpeg_entry(&job.input)?
             } else {
-                raster_entry(input)?
+                raster_entry(&job.input)?
             };
-            pdf::write_pdf(&[entry], page, output)
+            check_cancel(cancel)?;
+            pdf::write_pdf(&[entry], page, &job.output)
         }
         "pdf-to-jpg" | "pdf-to-png" => {
             let dpi = options
                 .choice("dpi", "150")
                 .parse::<f32>()
                 .unwrap_or(150.0);
-            render_pdf_pages(input, output, dpi, tool.output_format)
+            render_pdf_pages(&job.input, &job.output, dpi, tool.output_format, cancel)
         }
-        other => Err(format!("no document handler for tool '{other}'")),
+        other => Err(Error::Unsupported(format!(
+            "no document handler for tool '{other}'"
+        ))),
     }
 }
 
 /// Embed an original JPEG into a PDF page (no re-encode).
-fn jpeg_entry(input: &Path) -> Result<ImageEntry, String> {
-    let data = std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+fn jpeg_entry(input: &Path) -> Result<ImageEntry> {
+    let data = std::fs::read(input)?;
     let (width, height, components) = pdf::jpeg_info(&data)
-        .ok_or_else(|| format!("{} is not a baseline JPEG", input.display()))?;
+        .ok_or_else(|| Error::Decode(format!("{} is not a baseline JPEG", input.display())))?;
     let kind = match components {
         1 => ImageKind::JpegGray,
         3 => ImageKind::Jpeg,
         4 => {
-            return Err(format!(
+            return Err(Error::Unsupported(format!(
                 "{} is a CMYK JPEG, which cannot be embedded directly",
                 input.display()
-            ))
+            )))
         }
-        c => return Err(format!("unsupported JPEG component count: {c}")),
+        c => {
+            return Err(Error::Decode(format!(
+                "unsupported JPEG component count: {c}"
+            )))
+        }
     };
     Ok(ImageEntry {
         width,
@@ -594,19 +681,14 @@ fn jpeg_entry(input: &Path) -> Result<ImageEntry, String> {
 }
 
 /// Decode any raster image and prepare it for PDF embedding (Flate RGB).
-pub(crate) fn raster_entry(input: &Path) -> Result<ImageEntry, String> {
+pub(crate) fn raster_entry(input: &Path) -> Result<ImageEntry> {
     let img = decode_image(input, None)?;
     let rgb = flatten_on_white(&img);
     let (width, height) = (rgb.width(), rgb.height());
     use std::io::Write;
-    let mut encoder =
-        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder
-        .write_all(rgb.as_raw())
-        .map_err(|e| format!("compression failed: {e}"))?;
-    let data = encoder
-        .finish()
-        .map_err(|e| format!("compression failed: {e}"))?;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(rgb.as_raw())?;
+    let data = encoder.finish()?;
     Ok(ImageEntry {
         width,
         height,
@@ -615,12 +697,19 @@ pub(crate) fn raster_entry(input: &Path) -> Result<ImageEntry, String> {
     })
 }
 
-/// Render every PDF page to an image. Page 1 goes to `output`; further
-/// pages are written as `<stem>-2.<ext>`, `<stem>-3.<ext>`, ... alongside.
-fn render_pdf_pages(input: &Path, output: &Path, dpi: f32, format: &str) -> Result<(), String> {
-    let data = std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+/// Render every PDF page to an image, checking cancellation between pages.
+/// Page 1 goes to `output`; further pages are written as `<stem>-2.<ext>`,
+/// `<stem>-3.<ext>`, ... alongside.
+fn render_pdf_pages(
+    input: &Path,
+    output: &Path,
+    dpi: f32,
+    format: &str,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let data = std::fs::read(input)?;
     let doc = hayro::hayro_syntax::Pdf::new(data)
-        .map_err(|e| format!("invalid PDF {}: {e}", input.display()))?;
+        .map_err(|e| Error::Decode(format!("invalid PDF {}: {e}", input.display())))?;
     let scale = dpi / 72.0;
     let cache = hayro::RenderCache::new();
     let interpreter_settings = hayro::hayro_interpret::InterpreterSettings::default();
@@ -639,6 +728,7 @@ fn render_pdf_pages(input: &Path, output: &Path, dpi: f32, format: &str) -> Resu
 
     let mut count = 0usize;
     for (i, page) in doc.pages().iter().enumerate() {
+        check_cancel(cancel)?;
         let pixmap = hayro::render(
             page,
             &cache,
@@ -648,11 +738,7 @@ fn render_pdf_pages(input: &Path, output: &Path, dpi: f32, format: &str) -> Resu
         );
         let (width, height) = (pixmap.width() as u32, pixmap.height() as u32);
         // vello pixmaps are premultiplied RGBA8.
-        let img = demultiply(
-            pixmap.data_as_u8_slice().to_vec(),
-            width,
-            height,
-        );
+        let img = demultiply(pixmap.data_as_u8_slice().to_vec(), width, height)?;
         let path = if i == 0 {
             output.to_path_buf()
         } else {
@@ -661,12 +747,16 @@ fn render_pdf_pages(input: &Path, output: &Path, dpi: f32, format: &str) -> Resu
         match format {
             "jpg" => encode_jpg(&img, &path, 90.0)?,
             "png" => encode_png(&img, &path)?,
-            other => return Err(format!("unsupported PDF output format: {other}")),
+            other => {
+                return Err(Error::Unsupported(format!(
+                    "unsupported PDF output format: {other}"
+                )))
+            }
         }
         count += 1;
     }
     if count == 0 {
-        return Err(format!("{} has no pages", input.display()));
+        return Err(Error::Decode(format!("{} has no pages", input.display())));
     }
     Ok(())
 }

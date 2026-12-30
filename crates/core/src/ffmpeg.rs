@@ -1,15 +1,16 @@
-//! FFmpeg binary discovery, spawning and progress parsing.
+//! FFmpeg binary discovery, spawning, probing and progress parsing.
 //!
 //! FFmpeg is driven as an external binary via `std::process::Command` — no
 //! FFI bindings. Discovery order: bundled binary (`binaries/` next to the
 //! executable or the working directory), then system `PATH`.
 
+use crate::error::{Error, Result};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 /// How many stderr lines are kept for error reporting.
@@ -19,6 +20,23 @@ pub const STDERR_TAIL_LINES: usize = 20;
 pub struct FfmpegBin {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
+}
+
+/// Stream parameters probed from an input file (used by editors and for
+/// remux-before-re-encode planning).
+#[derive(Debug, Clone, Default)]
+pub struct StreamInfo {
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
+}
+
+/// Recover a poisoned mutex guard: a panicking job must not take down
+/// unrelated workers.
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Find ffmpeg/ffprobe: bundled first, then PATH.
@@ -73,7 +91,8 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Probe a media file's duration in seconds via ffprobe.
-pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64, String> {    let output = Command::new(ffprobe)
+pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64> {
+    let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -83,58 +102,78 @@ pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64, String> {    
             "default=noprint_wrappers=1:nokey=1",
         ])
         .arg(input)
-        .output()
-        .map_err(|e| format!("failed to run ffprobe: {e}"))?;
+        .output()?;
     if !output.status.success() {
-        return Err(format!(
-            "ffprobe failed on {}: {}",
+        return Err(Error::ProbeFailed(format!(
+            "{} ({})",
             input.display(),
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )));
     }
     String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<f64>()
-        .map_err(|_| "ffprobe returned an unparseable duration".to_string())
+        .map_err(|_| Error::ProbeFailed("unparseable duration".to_string()))
 }
 
-/// Basic media parameters needed by the editors.
-#[derive(Debug, Clone, Copy)]
-pub struct MediaInfo {
-    pub width: u32,
-    pub height: u32,
-    pub duration: f64,
-}
-
-/// Probe width, height (first video stream; 0x0 for audio-only) and duration.
-pub fn probe_media(ffprobe: &Path, input: &Path) -> Result<MediaInfo, String> {
+/// Probe stream codecs, dimensions and duration in one ffprobe pass.
+pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
     let duration = probe_duration(ffprobe, input).unwrap_or(0.0);
     let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height",
+            "stream=codec_type,codec_name,width,height",
             "-of",
-            "csv=p=0:s=x",
+            "default=noprint_wrappers=1",
         ])
         .arg(input)
-        .output()
-        .map_err(|e| format!("failed to run ffprobe: {e}"))?;
+        .output()?;
+    if !output.status.success() {
+        return Err(Error::ProbeFailed(format!(
+            "{} ({})",
+            input.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
-    let (width, height) = text
-        .lines()
-        .next()
-        .and_then(|line| line.trim().split_once('x'))
-        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-        .unwrap_or((0, 0));
-    Ok(MediaInfo {
-        width,
-        height,
+    let mut info = StreamInfo {
         duration,
-    })
+        ..Default::default()
+    };
+    // Key=value lines, grouped per stream: codec_name and codec_type arrive
+    // in stream-dict order, so track the pending codec name and which stream
+    // type the dimension lines belong to.
+    let mut pending_codec: Option<String> = None;
+    let mut current_is_video = false;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "codec_name" => pending_codec = Some(value.to_string()),
+            "codec_type" => {
+                current_is_video = value == "video";
+                let codec = pending_codec.take();
+                if current_is_video {
+                    if info.video_codec.is_none() {
+                        info.video_codec = codec;
+                    }
+                } else if value == "audio" && info.audio_codec.is_none() {
+                    info.audio_codec = codec;
+                }
+            }
+            "width" if current_is_video && info.width == 0 => {
+                info.width = value.parse().unwrap_or(0);
+            }
+            "height" if current_is_video && info.height == 0 => {
+                info.height = value.parse().unwrap_or(0);
+            }
+            _ => {}
+        }
+    }
+    Ok(info)
 }
 
 /// Parse one `-progress` line into (key, value).
@@ -182,8 +221,12 @@ pub fn spawn_monitored(
         .stderr(Stdio::piped())
         .spawn()?;
 
-    let stdout = child.stdout.take().expect("stdout piped");
-    let stderr = child.stderr.take().expect("stderr piped");
+    let stdout = child.stdout.take().ok_or_else(|| {
+        std::io::Error::other("failed to capture ffmpeg stdout")
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        std::io::Error::other("failed to capture ffmpeg stderr")
+    })?;
     let (tx, rx) = channel::<f32>();
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
 
@@ -215,7 +258,7 @@ pub fn spawn_monitored(
             match reader.read_line(&mut line) {
                 Ok(0) => break,
                 Ok(_) => {
-                    let mut t = tail.lock().expect("stderr tail poisoned");
+                    let mut t = lock_recover(&tail);
                     if t.len() >= STDERR_TAIL_LINES {
                         t.pop_front();
                     }
@@ -250,23 +293,18 @@ impl MonitoredChild {
 
     /// Last stderr lines, oldest first.
     pub fn stderr_tail(&self) -> Vec<String> {
-        self.stderr_tail
-            .lock()
-            .expect("stderr tail poisoned")
-            .iter()
-            .cloned()
-            .collect()
+        lock_recover(&self.stderr_tail).iter().cloned().collect()
     }
 
     /// Wait for exit and join the reader threads. Returns the exit status
     /// and the stderr tail.
-    pub fn finish(mut self) -> (ExitStatus, Vec<String>) {
-        let status = self.child.wait().expect("failed to wait on ffmpeg");
+    pub fn finish(mut self) -> std::io::Result<(ExitStatus, Vec<String>)> {
+        let status = self.child.wait()?;
         for handle in self.readers.drain(..) {
             let _ = handle.join();
         }
         let tail = self.stderr_tail();
-        (status, tail)
+        Ok((status, tail))
     }
 }
 

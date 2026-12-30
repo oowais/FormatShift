@@ -1,8 +1,9 @@
 //! Argument-builder tests: assert the exact FFmpeg arguments per tool and
 //! option combination.
 
+use formatshift_core::ffmpeg::StreamInfo;
 use formatshift_core::registry::{find_tool, tools};
-use formatshift_core::tools::convert::build_ffmpeg_args;
+use formatshift_core::tools::convert::{build_ffmpeg_args, plan_remux};
 use formatshift_core::types::{OptionValue, Options, ToolKind};
 use std::path::Path;
 
@@ -24,8 +25,19 @@ fn args_for(tool_id: &str, options: Options) -> Vec<String> {
         Path::new("input.bin"),
         Path::new("output.bin"),
         &options,
+        None,
     )
     .expect("args build")
+}
+
+fn streams(video: Option<&str>, audio: Option<&str>) -> StreamInfo {
+    StreamInfo {
+        video_codec: video.map(|s| s.to_string()),
+        audio_codec: audio.map(|s| s.to_string()),
+        width: 128,
+        height: 96,
+        duration: 1.0,
+    }
 }
 
 /// Assert `args` contains `pair` as consecutive elements.
@@ -46,8 +58,14 @@ fn every_ffmpeg_tool_has_a_builder() {
         if tool.kind != ToolKind::Ffmpeg {
             continue;
         }
-        build_ffmpeg_args(tool, Path::new("in.bin"), Path::new("out.bin"), &Options::new())
-            .unwrap_or_else(|e| panic!("{}: {e}", tool.id));
+        build_ffmpeg_args(
+            tool,
+            Path::new("in.bin"),
+            Path::new("out.bin"),
+            &Options::new(),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", tool.id));
     }
 }
 
@@ -190,4 +208,61 @@ fn lossless_audio_targets() {
     let ogg = args_for("mp3-to-ogg", Options::new());
     assert_pair(&ogg, "-c:a", "libvorbis");
     assert_pair(&ogg, "-q:a", "5");
+}
+
+// ---------------------------------------------------------------------------
+// Remux before re-encode
+// ---------------------------------------------------------------------------
+
+#[test]
+fn remux_planned_when_codecs_fit_container() {
+    let mov_to_mp4 = find_tool("mov-to-mp4").unwrap();
+    assert!(plan_remux(mov_to_mp4, &streams(Some("h264"), Some("aac"))));
+    assert!(plan_remux(mov_to_mp4, &streams(Some("hevc"), None)));
+
+    let mp4_to_mkv = find_tool("mp4-to-mkv").unwrap();
+    assert!(plan_remux(mp4_to_mkv, &streams(Some("h264"), Some("aac"))));
+    assert!(plan_remux(mp4_to_mkv, &streams(Some("vp9"), Some("opus"))));
+}
+
+#[test]
+fn remux_rejected_when_codecs_do_not_fit() {
+    // VP9 does not belong in MP4.
+    let webm_to_mp4 = find_tool("webm-to-mp4").unwrap();
+    assert!(!plan_remux(webm_to_mp4, &streams(Some("vp9"), Some("opus"))));
+
+    // H.264 does not belong in WebM.
+    let mp4_to_webm = find_tool("mp4-to-webm").unwrap();
+    assert!(!plan_remux(mp4_to_webm, &streams(Some("h264"), Some("aac"))));
+
+    // DTS audio does not belong in MP4.
+    let mkv_to_mp4 = find_tool("mkv-to-mp4").unwrap();
+    assert!(!plan_remux(mkv_to_mp4, &streams(Some("h264"), Some("dts"))));
+
+    // GIF targets never remux; audio tools always re-encode.
+    let mp4_to_gif = find_tool("mp4-to-gif").unwrap();
+    assert!(!plan_remux(mp4_to_gif, &streams(Some("h264"), Some("aac"))));
+    let wav_to_mp3 = find_tool("wav-to-mp3").unwrap();
+    assert!(!plan_remux(wav_to_mp3, &streams(None, Some("pcm_s16le"))));
+
+    // mp4-to-avi deliberately re-encodes to legacy codecs.
+    let mp4_to_avi = find_tool("mp4-to-avi").unwrap();
+    assert!(!plan_remux(mp4_to_avi, &streams(Some("h264"), Some("aac"))));
+}
+
+#[test]
+fn remux_args_are_stream_copy() {
+    let tool = find_tool("mov-to-mp4").unwrap();
+    let args = build_ffmpeg_args(
+        tool,
+        Path::new("in.mov"),
+        Path::new("out.mp4"),
+        &Options::new(),
+        Some(&streams(Some("h264"), Some("aac"))),
+    )
+    .expect("args build");
+    assert_pair(&args, "-c", "copy");
+    assert_pair(&args, "-movflags", "+faststart");
+    assert_pair(&args, "-map_metadata", "-1");
+    assert!(!args.iter().any(|a| a == "libx264"), "no re-encode: {args:?}");
 }

@@ -2,7 +2,8 @@
 //! plus end-to-end runs of all three editors through the job engine.
 
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
-use formatshift_core::ffmpeg::{self, MediaInfo};
+use formatshift_core::error::Error;
+use formatshift_core::ffmpeg::{self, StreamInfo};
 use formatshift_core::tools::editors::{
     build_audio_cropper_args, build_video_editor_args,
 };
@@ -39,8 +40,10 @@ fn aspect(ratio: &str, mode: AspectMode) -> OptionValue {
     }
 }
 
-fn info() -> MediaInfo {
-    MediaInfo {
+fn info() -> StreamInfo {
+    StreamInfo {
+        video_codec: Some("h264".to_string()),
+        audio_codec: Some("aac".to_string()),
         width: 128,
         height: 96,
         duration: 1.0,
@@ -274,7 +277,7 @@ fn setup() -> Ctx {
     ctx
 }
 
-fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, String> {
+fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<PathBuf, Error> {
     let out_dir = ctx.out_dir();
     let (engine, events) = Engine::new(1);
     let job_id = engine.submit(tool_id, input, options, Some(&out_dir))?;
@@ -283,16 +286,16 @@ fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<
     result
 }
 
-fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, String> {
+fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, Error> {
     loop {
         match events
             .recv_timeout(std::time::Duration::from_secs(120))
-            .map_err(|e| format!("timed out waiting for job {job_id}: {e}"))?
+            .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
             EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
-                    JobOutcome::Cancelled => Err("cancelled".to_string()),
+                    JobOutcome::Cancelled => Err(Error::Cancelled),
                     JobOutcome::Failed(e) => Err(e),
                 };
             }
@@ -434,5 +437,8 @@ fn image_resizer_rejects_ai_upscale_for_now() {
     let options = opts(&[("upscale", choice("2x"))]);
     let err = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options)
         .expect_err("upscale should not be wired up yet");
-    assert!(err.contains("upscale"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("upscale"),
+        "unexpected error: {err}"
+    );
 }

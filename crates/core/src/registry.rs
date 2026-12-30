@@ -156,6 +156,14 @@ const IMAGE_RESIZER_OPTIONS: &[OptionSpec] = &[
         max: 400.0,
         default: 100.0,
     },
+    OptionSpec::Text {
+        id: "width",
+        label: "Width (px)",
+    },
+    OptionSpec::Text {
+        id: "height",
+        label: "Height (px)",
+    },
     OptionSpec::Toggle {
         id: "keep_aspect",
         label: "Keep aspect ratio",

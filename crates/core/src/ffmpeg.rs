@@ -73,8 +73,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Probe a media file's duration in seconds via ffprobe.
-pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64, String> {
-    let output = Command::new(ffprobe)
+pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64, String> {    let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -97,6 +96,45 @@ pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64, String> {
         .trim()
         .parse::<f64>()
         .map_err(|_| "ffprobe returned an unparseable duration".to_string())
+}
+
+/// Basic media parameters needed by the editors.
+#[derive(Debug, Clone, Copy)]
+pub struct MediaInfo {
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
+}
+
+/// Probe width, height (first video stream; 0x0 for audio-only) and duration.
+pub fn probe_media(ffprobe: &Path, input: &Path) -> Result<MediaInfo, String> {
+    let duration = probe_duration(ffprobe, input).unwrap_or(0.0);
+    let output = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0:s=x",
+        ])
+        .arg(input)
+        .output()
+        .map_err(|e| format!("failed to run ffprobe: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (width, height) = text
+        .lines()
+        .next()
+        .and_then(|line| line.trim().split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((0, 0));
+    Ok(MediaInfo {
+        width,
+        height,
+        duration,
+    })
 }
 
 /// Parse one `-progress` line into (key, value).

@@ -317,7 +317,10 @@ fn run_tool(ctx: &Ctx, tool_id: &str, input: &Path, options: Options) -> Result<
 
 fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, String> {
     loop {
-        match events.recv().map_err(|e| e.to_string())? {
+        match events
+            .recv_timeout(Duration::from_secs(120))
+            .map_err(|e| format!("timed out waiting for job {job_id}: {e}"))?
+        {
             EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
@@ -516,7 +519,10 @@ fn progress_events_flow_during_conversion() {
 
     let mut saw_progress = false;
     let outcome = loop {
-        match events.recv().expect("event channel") {
+        match events
+            .recv_timeout(Duration::from_secs(120))
+            .expect("timed out waiting for events")
+        {
             EngineEvent::Progress { job_id: id, fraction } if id == job_id => {
                 assert!(fraction > 0.0 && fraction <= 1.0, "fraction in range: {fraction}");
                 saw_progress = true;
@@ -552,7 +558,10 @@ fn cancellation_kills_running_job_and_deletes_partial_output() {
     engine.cancel(job_id);
 
     let outcome = loop {
-        match events.recv().expect("event channel") {
+        match events
+            .recv_timeout(Duration::from_secs(120))
+            .expect("timed out waiting for events")
+        {
             EngineEvent::Finished { job_id: id, outcome } if id == job_id => break outcome,
             _ => {}
         }

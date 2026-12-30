@@ -99,6 +99,11 @@ pub enum OptionSpec {
         id: &'static str,
         label: &'static str,
     },
+    /// Single-line text input; empty means "auto"/unset.
+    Text {
+        id: &'static str,
+        label: &'static str,
+    },
     Slider {
         id: &'static str,
         label: &'static str,
@@ -128,6 +133,7 @@ impl OptionSpec {
         match self {
             OptionSpec::Segmented { id, .. }
             | OptionSpec::TextRange { id, .. }
+            | OptionSpec::Text { id, .. }
             | OptionSpec::Slider { id, .. }
             | OptionSpec::Toggle { id, .. }
             | OptionSpec::AspectRatio { id, .. } => id,
@@ -138,6 +144,7 @@ impl OptionSpec {
         match self {
             OptionSpec::Segmented { label, .. }
             | OptionSpec::TextRange { label, .. }
+            | OptionSpec::Text { label, .. }
             | OptionSpec::Slider { label, .. }
             | OptionSpec::Toggle { label, .. }
             | OptionSpec::AspectRatio { label, .. } => label,
@@ -242,6 +249,7 @@ pub fn option_default(tool: &Tool, id: &str) -> Option<OptionValue> {
                 from: String::new(),
                 to: String::new(),
             },
+            OptionSpec::Text { .. } => OptionValue::Text(String::new()),
             OptionSpec::Slider { default, .. } => OptionValue::Number(*default),
             OptionSpec::Toggle { default, .. } => OptionValue::Bool(*default),
             OptionSpec::AspectRatio {

@@ -1,0 +1,320 @@
+//! Editors: video editor, audio cropper, image resizer.
+//!
+//! The video editor and audio cropper build FFmpeg argument lists (executed
+//! by the engine like any converter). The image resizer works directly on
+//! pixels with the `image` crate. AI upscale is wired in during the upscaler
+//! phase.
+
+use crate::ffmpeg::MediaInfo;
+use crate::tools::convert;
+use crate::types::{AspectMode, Options, OptionsExt};
+use image::RgbaImage;
+use std::path::Path;
+
+// ---------------------------------------------------------------------------
+// Video editor
+// ---------------------------------------------------------------------------
+
+/// Build FFmpeg args for the video editor: trim, mute, aspect ratio with
+/// cropped / blurred-edges / black-bars modes.
+pub fn build_video_editor_args(
+    input: &Path,
+    output: &Path,
+    options: &Options,
+    info: &MediaInfo,
+) -> Result<Vec<String>, String> {
+    let in_s = input.to_string_lossy().to_string();
+    let out_s = output.to_string_lossy().to_string();
+    let mut args: Vec<String> = vec!["-i".into(), in_s];
+
+    // Trim (output seeking: frame-accurate).
+    if let Some((from, to)) = options.time_range("trim") {
+        if !from.is_empty() {
+            args.extend(["-ss".into(), from]);
+        }
+        if !to.is_empty() {
+            args.extend(["-to".into(), to]);
+        }
+    }
+
+    // Aspect ratio.
+    if let Some((ratio, mode)) = options.aspect("aspect") {
+        if ratio != "original" {
+            if info.width == 0 || info.height == 0 {
+                return Err("cannot determine input dimensions for aspect change".into());
+            }
+            let (rw, rh) = parse_ratio(&ratio)?;
+            match mode {
+                AspectMode::Blur => {
+                    let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
+                    let graph = format!(
+                        "[0:v]split=2[bg][fg];\
+                         [bg]scale={cw}:{ch}:force_original_aspect_ratio=increase,\
+                         crop={cw}:{ch},gblur=sigma=30[bgblur];\
+                         [fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease[fgfit];\
+                         [bgblur][fgfit]overlay=(W-w)/2:(H-h)/2:eval=frame[v]"
+                    );
+                    args.extend(["-filter_complex".into(), graph, "-map".into(), "[v]".into()]);
+                }
+                AspectMode::Crop => {
+                    let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
+                    args.extend(["-vf".into(), format!("crop={cw}:{ch}")]);
+                }
+                AspectMode::Bars => {
+                    let (cw, ch) = fit_canvas(info.width, info.height, rw, rh);
+                    args.extend(["-vf".into(), format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")]);
+                }
+            }
+        }
+    }
+
+    // Audio.
+    if options.flag("mute", false) {
+        args.push("-an".into());
+    } else {
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    }
+
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "medium".into(),
+        "-crf".into(),
+        "23".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        "-map_metadata".into(),
+        "-1".into(),
+    ]);
+    args.push(out_s);
+    Ok(args)
+}
+
+/// Parse "16:9" into (16, 9).
+fn parse_ratio(ratio: &str) -> Result<(u32, u32), String> {
+    let (w, h) = ratio
+        .split_once(':')
+        .ok_or_else(|| format!("invalid aspect ratio: {ratio}"))?;
+    let w: u32 = w
+        .parse()
+        .map_err(|_| format!("invalid aspect ratio: {ratio}"))?;
+    let h: u32 = h
+        .parse()
+        .map_err(|_| format!("invalid aspect ratio: {ratio}"))?;
+    if w == 0 || h == 0 {
+        return Err(format!("invalid aspect ratio: {ratio}"));
+    }
+    Ok((w, h))
+}
+
+fn even(v: u32) -> u32 {
+    v.max(2) / 2 * 2
+}
+
+/// Canvas that covers the input at the target ratio (used for crop/blur).
+fn cover_canvas(iw: u32, ih: u32, rw: u32, rh: u32) -> (u32, u32) {
+    let input_aspect = iw as f64 / ih as f64;
+    let target = rw as f64 / rh as f64;
+    if input_aspect > target {
+        (even((ih as f64 * target).round() as u32), even(ih))
+    } else {
+        (even(iw), even((iw as f64 / target).round() as u32))
+    }
+}
+
+/// Canvas that contains the input at the target ratio (used for bars).
+fn fit_canvas(iw: u32, ih: u32, rw: u32, rh: u32) -> (u32, u32) {
+    let input_aspect = iw as f64 / ih as f64;
+    let target = rw as f64 / rh as f64;
+    if input_aspect > target {
+        (even(iw), even((iw as f64 / target).round() as u32))
+    } else {
+        (even((ih as f64 * target).round() as u32), even(ih))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Audio cropper
+// ---------------------------------------------------------------------------
+
+/// Build FFmpeg args for the audio cropper: keep a segment, optional fades.
+pub fn build_audio_cropper_args(
+    input: &Path,
+    output: &Path,
+    options: &Options,
+    info: &MediaInfo,
+) -> Result<Vec<String>, String> {
+    let in_s = input.to_string_lossy().to_string();
+    let out_s = output.to_string_lossy().to_string();
+    let mut args: Vec<String> = vec!["-i".into(), in_s];
+
+    let (from, to) = options.time_range("segment").unwrap_or_default();
+    let start: f64 = from.trim().parse().unwrap_or(0.0);
+    let end: f64 = to.trim().parse().unwrap_or(info.duration);
+    if !from.trim().is_empty() {
+        args.extend(["-ss".into(), from.trim().to_string()]);
+    }
+    if !to.trim().is_empty() {
+        args.extend(["-to".into(), to.trim().to_string()]);
+    }
+
+    let segment = (end - start).max(0.0);
+    let fade_in = options.flag("fade_in", false);
+    let fade_out = options.flag("fade_out", false);
+    if fade_in || fade_out {
+        if segment <= 0.0 {
+            return Err("cannot determine segment duration for fades".into());
+        }
+        let d = segment.min(2.0) / 2.0;
+        let mut filters: Vec<String> = Vec::new();
+        if fade_in {
+            filters.push(format!("afade=t=in:st=0:d={d:.3}"));
+        }
+        if fade_out {
+            filters.push(format!("afade=t=out:st={:.3}:d={d:.3}", segment - d));
+        }
+        args.extend(["-af".into(), filters.join(",")]);
+    }
+
+    let ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    args.extend(audio_codec_args(&ext));
+    // Music files keep their basic tags.
+    args.push(out_s);
+    Ok(args)
+}
+
+fn audio_codec_args(ext: &str) -> Vec<String> {
+    let pairs: &[(&str, &str)] = match ext {
+        "mp3" => &[("-c:a", "libmp3lame"), ("-q:a", "2")],
+        "wav" => &[("-c:a", "pcm_s16le")],
+        "flac" => &[("-c:a", "flac")],
+        "m4a" => &[("-c:a", "aac"), ("-b:a", "192k")],
+        "ogg" => &[("-c:a", "libvorbis"), ("-q:a", "5")],
+        "opus" => &[("-c:a", "libopus"), ("-b:a", "128k")],
+        "wma" => &[("-c:a", "wmav2")],
+        _ => &[("-c:a", "aac")],
+    };
+    pairs
+        .iter()
+        .flat_map(|(a, b)| [a.to_string(), b.to_string()])
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Image resizer
+// ---------------------------------------------------------------------------
+
+/// Run the image resizer: scale (percent or exact dimensions), aspect ratio
+/// with cropped / blurred-edges / white-bars modes.
+pub fn run_image_resizer(input: &Path, output: &Path, options: &Options) -> Result<(), String> {
+    let upscale = options.choice("upscale", "none");
+    if upscale != "none" {
+        return Err(
+            "AI upscale is not wired up yet (arrives with the upscaler phase)".into(),
+        );
+    }
+
+    let img = convert::decode_image(input, None)?;
+    let (iw, ih) = (img.width(), img.height());
+    if iw == 0 || ih == 0 {
+        return Err("input image has zero dimensions".into());
+    }
+
+    // Target dimensions: exact width/height win over the scale slider.
+    let keep = options.flag("keep_aspect", true);
+    let width_req = options.choice("width", "").trim().parse::<u32>().ok();
+    let height_req = options.choice("height", "").trim().parse::<u32>().ok();
+    let scale = options.number("scale", 100.0) / 100.0;
+
+    let (tw, th) = match (width_req, height_req) {
+        (Some(w), Some(h)) if !keep => (w.max(1), h.max(1)),
+        (Some(w), Some(h)) => fit_within(iw, ih, w, h),
+        (Some(w), None) => {
+            let s = w as f64 / iw as f64;
+            (w.max(1), ((ih as f64 * s).round() as u32).max(1))
+        }
+        (None, Some(h)) => {
+            let s = h as f64 / ih as f64;
+            (((iw as f64 * s).round() as u32).max(1), h.max(1))
+        }
+        (None, None) => (
+            ((iw as f64 * scale).round() as u32).max(1),
+            ((ih as f64 * scale).round() as u32).max(1),
+        ),
+    };
+
+    let mut out = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Lanczos3);
+
+    if let Some((ratio, mode)) = options.aspect("aspect") {
+        if ratio != "original" {
+            let (rw, rh) = parse_ratio(&ratio)?;
+            out = apply_aspect(&out, rw, rh, mode);
+        }
+    }
+
+    convert::encode_image_by_ext(&out, output, options.number("quality", 90.0))
+}
+
+/// Largest (w, h) with the input's aspect ratio that fits in (bw, bh).
+fn fit_within(iw: u32, ih: u32, bw: u32, bh: u32) -> (u32, u32) {
+    let s = (bw as f64 / iw as f64).min(bh as f64 / ih as f64);
+    (
+        ((iw as f64 * s).round() as u32).max(1),
+        ((ih as f64 * s).round() as u32).max(1),
+    )
+}
+
+fn apply_aspect(img: &RgbaImage, rw: u32, rh: u32, mode: AspectMode) -> RgbaImage {
+    let (iw, ih) = (img.width(), img.height());
+    let (cw, ch) = cover_canvas(iw, ih, rw, rh);
+    match mode {
+        AspectMode::Crop => {
+            let x = (iw.saturating_sub(cw)) / 2;
+            let y = (ih.saturating_sub(ch)) / 2;
+            image::imageops::crop_imm(img, x, y, cw.min(iw), ch.min(ih)).to_image()
+        }
+        AspectMode::Bars => {
+            let (fw, fh) = fit_canvas(iw, ih, rw, rh);
+            let mut canvas = RgbaImage::from_pixel(fw, fh, image::Rgba([255, 255, 255, 255]));
+            let (rw2, rh2) = fit_within(iw, ih, fw, fh);
+            let resized = image::imageops::resize(img, rw2, rh2, image::imageops::FilterType::Lanczos3);
+            let x = (fw - rw2) / 2;
+            let y = (fh - rh2) / 2;
+            image::imageops::overlay(&mut canvas, &resized, x.into(), y.into());
+            canvas
+        }
+        AspectMode::Blur => {
+            // Background: cover-scaled, center-cropped, blurred.
+            let (bw, bh) = fit_within_cover(iw, ih, cw, ch);
+            let bg_scaled = image::imageops::resize(img, bw, bh, image::imageops::FilterType::Lanczos3);
+            let x = (bw.saturating_sub(cw)) / 2;
+            let y = (bh.saturating_sub(ch)) / 2;
+            let bg = image::imageops::crop_imm(&bg_scaled, x, y, cw.min(bw), ch.min(bh)).to_image();
+            let bg = image::imageops::blur(&bg, 15.0);
+            // Foreground: fit inside the canvas.
+            let (fw, fh) = fit_within(iw, ih, cw, ch);
+            let fg = image::imageops::resize(img, fw, fh, image::imageops::FilterType::Lanczos3);
+            let mut canvas = bg;
+            let x = (cw.saturating_sub(fw)) / 2;
+            let y = (ch.saturating_sub(fh)) / 2;
+            image::imageops::overlay(&mut canvas, &fg, x.into(), y.into());
+            canvas
+        }
+    }
+}
+
+/// Smallest (w, h) with the input's aspect ratio that covers (cw, ch).
+fn fit_within_cover(iw: u32, ih: u32, cw: u32, ch: u32) -> (u32, u32) {
+    let s = (cw as f64 / iw as f64).max(ch as f64 / ih as f64);
+    (
+        ((iw as f64 * s).round() as u32).max(1),
+        ((ih as f64 * s).round() as u32).max(1),
+    )
+}

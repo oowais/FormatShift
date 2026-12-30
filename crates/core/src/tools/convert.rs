@@ -294,7 +294,7 @@ pub fn run_image_tool(
 }
 
 /// Decode any supported input to an RGBA image.
-fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaImage, String> {
+pub(crate) fn decode_image(input: &Path, svg_width: Option<u32>) -> Result<RgbaImage, String> {
     let ext = input
         .extension()
         .and_then(|e| e.to_str())
@@ -411,7 +411,7 @@ fn flatten_on_white(img: &RgbaImage) -> image::RgbImage {
     })
 }
 
-fn encode_jpg(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
+pub(crate) fn encode_jpg(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
     let q = quality.clamp(1.0, 100.0).round() as u8;
     let rgb = flatten_on_white(img);
     let file = std::fs::File::create(output)
@@ -422,7 +422,7 @@ fn encode_jpg(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String
         .map_err(|e| format!("JPEG encode failed: {e}"))
 }
 
-fn encode_png(img: &RgbaImage, output: &Path) -> Result<(), String> {
+pub(crate) fn encode_png(img: &RgbaImage, output: &Path) -> Result<(), String> {
     let file = std::fs::File::create(output)
         .map_err(|e| format!("cannot create {}: {e}", output.display()))?;
     let encoder = image::codecs::png::PngEncoder::new(BufWriter::new(file));
@@ -433,7 +433,7 @@ fn encode_png(img: &RgbaImage, output: &Path) -> Result<(), String> {
 
 /// Lossy WebP via the bundled FFmpeg binary (the `image` crate only encodes
 /// lossless WebP).
-fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
+pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), String> {
     let bin = ffmpeg::discover()
         .ok_or("FFmpeg not found; WebP encoding needs the bundled FFmpeg")?;
     let tmp = temp_path("png");
@@ -458,7 +458,7 @@ fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Result<(), Strin
 
 /// Write a Windows icon file. Original implementation: ICO container with
 /// PNG-compressed entries (Vista and later).
-fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<(), String> {
+pub(crate) fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<(), String> {
     let sizes: Vec<u32> = match sizes {
         "all" => vec![16, 32, 48, 64, 128, 256],
         s => vec![
@@ -508,6 +508,29 @@ fn encode_ico(img: &RgbaImage, output: &Path, sizes: &str) -> Result<(), String>
         out.extend_from_slice(png);
     }
     std::fs::write(output, out).map_err(|e| format!("cannot write {}: {e}", output.display()))
+}
+
+/// Encode an image to `output`, choosing the encoder from the file extension.
+pub(crate) fn encode_image_by_ext(
+    img: &RgbaImage,
+    output: &Path,
+    quality: f64,
+) -> Result<(), String> {
+    let ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => encode_jpg(img, output, quality),
+        "png" => encode_png(img, output),
+        "webp" => encode_webp(img, output, quality),
+        "ico" => encode_ico(img, output, "all"),
+        "bmp" | "tiff" | "tif" => image::DynamicImage::ImageRgba8(img.clone())
+            .save(output)
+            .map_err(|e| format!("encode failed: {e}")),
+        other => Err(format!("unsupported image output format: {other}")),
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -158,7 +158,14 @@ fn worker_loop(
         let outcome = if cancel.load(Ordering::SeqCst) {
             JobOutcome::Cancelled
         } else {
-            execute_job(&job, &cancel, &event_tx, ffmpeg.as_ref())
+            // A panicking job must surface as a readable failure, never
+            // take down the worker silently.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute_job(&job, &cancel, &event_tx, ffmpeg.as_ref())
+            }))
+            .unwrap_or_else(|_| {
+                JobOutcome::Failed("internal error: the job panicked".to_string())
+            })
         };
         shared
             .cancellations
@@ -187,6 +194,7 @@ fn execute_job(
             ToolKind::Document => {
                 convert::run_document_tool(tool, &job.input, &job.output, &job.options)
             }
+            ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx, ffmpeg),
             other => Err(format!(
                 "tool '{}' ({:?}) is not implemented yet",
                 tool.id, other
@@ -218,8 +226,56 @@ fn run_ffmpeg_job(
     let bin = ffmpeg.ok_or(
         "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH).",
     )?;
-    let duration = ffmpeg::probe_duration(&bin.ffprobe, &job.input).unwrap_or(0.0);
     let args = convert::build_ffmpeg_args(tool, &job.input, &job.output, &job.options)?;
+    run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+}
+
+/// Editors that drive FFmpeg build their arguments after probing the input.
+fn run_editor_job(
+    tool: &Tool,
+    job: &Job,
+    cancel: &AtomicBool,
+    event_tx: &Sender<EngineEvent>,
+    ffmpeg: Option<&FfmpegBin>,
+) -> Result<(), String> {
+    match tool.id {
+        "video-editor" | "audio-cropper" => {
+            let bin = ffmpeg.ok_or(
+                "FFmpeg not found. Run binaries/fetch_binaries.sh (or install FFmpeg on PATH).",
+            )?;
+            let info = ffmpeg::probe_media(&bin.ffprobe, &job.input)?;
+            let args = match tool.id {
+                "video-editor" => crate::tools::editors::build_video_editor_args(
+                    &job.input,
+                    &job.output,
+                    &job.options,
+                    &info,
+                )?,
+                _ => crate::tools::editors::build_audio_cropper_args(
+                    &job.input,
+                    &job.output,
+                    &job.options,
+                    &info,
+                )?,
+            };
+            run_ffmpeg_argv(job, cancel, event_tx, bin, args)
+        }
+        "image-resizer" => {
+            crate::tools::editors::run_image_resizer(&job.input, &job.output, &job.options)
+        }
+        other => Err(format!("unknown editor: {other}")),
+    }
+}
+
+/// Run a prebuilt FFmpeg argument list with progress and cancellation.
+fn run_ffmpeg_argv(
+    job: &Job,
+    cancel: &AtomicBool,
+    event_tx: &Sender<EngineEvent>,
+    bin: &FfmpegBin,
+    args: Vec<String>,
+) -> Result<(), String> {
+    let duration = ffmpeg::probe_duration(&bin.ffprobe, &job.input).unwrap_or(0.0);
     let mut child = ffmpeg::spawn_monitored(&bin.ffmpeg, &args, duration)
         .map_err(|e| format!("failed to start FFmpeg: {e}"))?;
 
@@ -399,7 +455,7 @@ mod tests {
 
     #[test]
     fn unique_paths_skip_existing_and_input() {
-        let dir = std::env::temp_dir().join(format!("formatshift-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("formatshift-test-unique-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("clip.mp4");
         std::fs::write(&input, b"x").unwrap();
@@ -430,7 +486,7 @@ mod tests {
 
     #[test]
     fn build_job_rejects_wrong_input_format() {
-        let dir = std::env::temp_dir().join(format!("formatshift-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("formatshift-test-buildjob-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("song.mp3");
         std::fs::write(&input, b"x").unwrap();

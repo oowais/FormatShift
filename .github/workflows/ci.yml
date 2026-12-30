@@ -9,21 +9,31 @@ on:
     paths:
       - 'crates/**/src/**'
       - 'crates/**/tests/**'
+      - 'crates/**/examples/**'
       - 'crates/**/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'binaries/fetch_binaries.sh'
       - 'binaries/fetch_binaries.ps1'
+      - 'packaging/*.py'
+      - 'packaging/appimage/**'
+      - 'packaging/innosetup/**'
+      - 'docs/app-icon/**'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'crates/**/src/**'
       - 'crates/**/tests/**'
+      - 'crates/**/examples/**'
       - 'crates/**/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'binaries/fetch_binaries.sh'
       - 'binaries/fetch_binaries.ps1'
+      - 'packaging/*.py'
+      - 'packaging/appimage/**'
+      - 'packaging/innosetup/**'
+      - 'docs/app-icon/**'
       - '.github/workflows/ci.yml'
   workflow_dispatch:
 
@@ -78,6 +88,37 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # Issue #18: the icon utilities must be exercised, not just compiled.
+      # Regenerate icons from the source SVG, pack a multi-size ICO, and
+      # validate both the regenerated and the committed icon files.
+      - name: Validate icon pipeline (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          TMP=$(mktemp -d)
+          cargo run -q -p formatshift-core --example svg2png -- docs/app-icon/formatshift-flat-mark.svg "$TMP/icon-256.png" 256
+          cargo run -q -p formatshift-core --example svg2png -- docs/app-icon/formatshift-flat-mark.svg "$TMP/icon-32.png" 32
+          python3 packaging/png_to_ico.py "$TMP/icon.ico" "$TMP/icon-32.png" "$TMP/icon-256.png"
+          python3 packaging/validate_icon.py "$TMP/icon-256.png" "$TMP/icon.ico" \
+            packaging/appimage/formatshift.png packaging/appimage/formatshift.ico
+
+      - name: Validate icon pipeline (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = "$env:RUNNER_TEMP\icon-check"
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          cargo run -q -p formatshift-core --example svg2png -- docs/app-icon/formatshift-flat-mark.svg "$tmp\icon-256.png" 256
+          if ($LASTEXITCODE -ne 0) { throw "svg2png 256 failed" }
+          cargo run -q -p formatshift-core --example svg2png -- docs/app-icon/formatshift-flat-mark.svg "$tmp\icon-32.png" 32
+          if ($LASTEXITCODE -ne 0) { throw "svg2png 32 failed" }
+          python packaging/png_to_ico.py "$tmp\icon.ico" "$tmp\icon-32.png" "$tmp\icon-256.png"
+          if ($LASTEXITCODE -ne 0) { throw "png_to_ico failed" }
+          python packaging/validate_icon.py "$tmp\icon-256.png" "$tmp\icon.ico" packaging/appimage/formatshift.png packaging/appimage/formatshift.ico
+          if ($LASTEXITCODE -ne 0) { throw "icon validation failed" }
 
       # Issue #11 boundary guard: core and the app model must stay free
       # of UI frameworks so the UI stays swappable and core stays

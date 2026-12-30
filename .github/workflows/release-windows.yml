@@ -54,10 +54,11 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Inno Setup silent install failed: $($p.ExitCode)" }
           $iscc = @(
             "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
-            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) { throw "ISCC.exe not found after Inno Setup install" }
+          if (-not $iscc) { throw "Pinned Inno Setup 7 ISCC.exe not found after install" }
+          $ver = (Get-Item $iscc).VersionInfo.FileVersion
+          if ($ver -notlike '7.1.1*') { throw "Unexpected ISCC version: $ver (expected 7.1.1.x)" }
           echo (Split-Path $iscc) >> $env:GITHUB_PATH
 
       - name: Generate changelog

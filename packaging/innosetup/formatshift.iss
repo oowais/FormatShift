@@ -5,7 +5,11 @@
 ;
 ; The staging dir must contain: formatshift.exe, binaries\ (ffmpeg, ffprobe,
 ; realesrgan-ncnn-vulkan + models), LICENSE, THIRD-PARTY.md, README.md.
-; Relative paths below (icon, license) resolve against this script's directory.
+; Relative paths below (images) resolve against this script's directory.
+;
+; Wizard flow is intentionally short (3 screens):
+;   additional tasks (desktop shortcut) -> installing -> completed/launch.
+; The license text still ships inside the install folder as LICENSE.
 
 #ifndef AppVersion
 #define AppVersion "0.0.0"
@@ -31,14 +35,17 @@ OutputDir={#OutDir}
 OutputBaseFilename=FormatShift-{#AppVersion}-Setup
 SetupIconFile=..\appimage\formatshift.ico
 WizardStyle=modern
+WizardImageFile=wizard-image.png
 WizardSmallImageFile=..\appimage\formatshift.png
 UninstallDisplayIcon={app}\formatshift.exe
-LicenseFile=..\..\LICENSE
 MinVersion=10.0
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
 Compression=lzma2/max
 SolidCompression=yes
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
 
 [Files]
 Source: "{#StageDir}\formatshift.exe"; DestDir: "{app}"; Flags: ignoreversion

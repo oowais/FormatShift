@@ -32,7 +32,12 @@ jobs:
         run: cargo build --release -p formatshift-app
 
       - name: Install NSIS
-        run: choco install nsis -y
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          # Each step is a fresh process: the machine PATH update from
+          # chocolatey does not reach later steps, so add it explicitly.
+          echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
 
       - name: Build installer + portable ZIP
         shell: pwsh

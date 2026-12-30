@@ -19,6 +19,7 @@ Stdlib only; requires git history (checkout with fetch-depth: 0).
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -138,6 +139,8 @@ def main():
         with open(args.prepend, encoding="utf-8") as f:
             notes = f.read().rstrip() + "\n\n---\n\n" + notes
     if args.output:
+        out_dir = os.path.dirname(os.path.abspath(args.output))
+        os.makedirs(out_dir, exist_ok=True)
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
             f.write(notes)
         print(f"wrote {args.output} ({len(commits)} commits)")

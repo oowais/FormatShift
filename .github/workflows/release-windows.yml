@@ -76,6 +76,11 @@ jobs:
             throw "Unexpected ISCC compiler banner: $banner"
           }
           echo (Split-Path $iscc) >> $env:GITHUB_PATH
+          # ISCC with no args prints its banner but exits 1; pwsh propagates
+          # that native exit code as the step's exit code and would fail the
+          # step silently. Every real failure above throws, so reaching this
+          # point means success.
+          exit 0
 
       - name: Generate changelog
         shell: pwsh

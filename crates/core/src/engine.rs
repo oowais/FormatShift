@@ -404,6 +404,12 @@ pub fn build_job_multi(
     let Some(first) = inputs.first() else {
         return Err(Error::InvalidInput("no input files".to_string()));
     };
+    if inputs.len() > 1 && !tool.accepts_multi_input() {
+        return Err(Error::InvalidInput(format!(
+            "'{}' takes one input per job; only image → PDF tools combine several inputs",
+            tool.title
+        )));
+    }
     for input in inputs {
         if !input.is_file() {
             return Err(Error::InvalidInput(format!(
@@ -444,7 +450,7 @@ pub fn build_job_multi(
         };
         unique_output_path(&dir, first, &out_ext)
     };
-    Ok(Job::with_inputs(0, tool_id, inputs.to_vec(), output, options))
+    Ok(Job::with_inputs(0, tool_id, inputs.to_vec(), output, options)?)
 }
 
 /// Resolve the output directory: user-chosen, else the media-type default,
@@ -629,6 +635,45 @@ mod tests {
             err.to_string().contains("does not accept"),
             "unexpected: {err}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_input_jobs_reject_empty_and_unsupported_tools() {
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-test-multi-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.jpg");
+        let b = dir.join("b.jpg");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+
+        // Empty input list: rejected at both construction levels.
+        assert!(build_job_multi("jpg-to-pdf", &[], Options::new(), Some(&dir)).is_err());
+        assert!(
+            Job::with_inputs(0, "jpg-to-pdf", vec![], dir.join("out.pdf"), Options::new()).is_err()
+        );
+
+        // Several inputs for a single-input tool: rejected instead of
+        // silently ignoring the extra inputs.
+        for tool in ["mp4-to-gif", "image-resizer"] {
+            let err =
+                build_job_multi(tool, &[a.clone(), b.clone()], Options::new(), Some(&dir))
+                    .unwrap_err();
+            assert!(
+                err.to_string().contains("one input per job"),
+                "{tool}: unexpected: {err}"
+            );
+        }
+
+        // The image → PDF tools accept several inputs.
+        assert!(
+            build_job_multi("jpg-to-pdf", &[a.clone(), b.clone()], Options::new(), Some(&dir))
+                .is_ok()
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

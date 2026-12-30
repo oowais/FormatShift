@@ -3,6 +3,7 @@
 //! Every tool in the app is a declarative [`Tool`] definition; the UI is
 //! generated from these types. See `registry.rs` for the full inventory.
 
+use crate::error::{Error, Result};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -174,6 +175,16 @@ pub struct Tool {
     pub reverse: Option<&'static str>,
 }
 
+impl Tool {
+    /// Whether this tool combines several inputs into one output.
+    /// Currently only the image → PDF tools; every other tool takes
+    /// exactly one input per job, so extra inputs would be silently
+    /// ignored by its execution path.
+    pub fn accepts_multi_input(&self) -> bool {
+        matches!(self.id, "jpg-to-pdf" | "png-to-pdf" | "heic-to-pdf")
+    }
+}
+
 /// A user-chosen option value, keyed by [`OptionSpec::id`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum OptionValue {
@@ -295,21 +306,35 @@ pub struct Job {
 }
 
 impl Job {
+    /// Single-input constructor; always valid.
     pub fn new(id: u64, tool_id: &str, input: PathBuf, output: PathBuf, options: Options) -> Self {
-        Self::with_inputs(id, tool_id, vec![input], output, options)
+        Job {
+            id,
+            tool_id: tool_id.to_string(),
+            inputs: vec![input.clone()],
+            input,
+            output,
+            options,
+            status: JobStatus::Queued,
+            progress: 0.0,
+            error: None,
+        }
     }
 
-    /// A job with several inputs combining into one output (e.g. photos →
-    /// one multi-page PDF). `inputs` must be non-empty.
+    /// Multi-input constructor. Rejects empty input lists — a job with no
+    /// primary input would fail later in confusing ways.
     pub fn with_inputs(
         id: u64,
         tool_id: &str,
         inputs: Vec<PathBuf>,
         output: PathBuf,
         options: Options,
-    ) -> Self {
-        let input = inputs.first().cloned().unwrap_or_default();
-        Job {
+    ) -> Result<Self> {
+        let input = inputs
+            .first()
+            .cloned()
+            .ok_or_else(|| Error::InvalidInput("a job needs at least one input".to_string()))?;
+        Ok(Job {
             id,
             tool_id: tool_id.to_string(),
             input,
@@ -319,7 +344,7 @@ impl Job {
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,
-        }
+        })
     }
 }
 

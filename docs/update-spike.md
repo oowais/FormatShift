@@ -85,13 +85,11 @@ feed-signing layer at that point.
   publishing, offline/CI-secret signing-key handling, and the automated
   tests rejecting tampered, unsigned, corrupt, and wrong-version packages
   (written against the WinSparkle appcast format once adopted).
-- **Repo rule amendment (needs maintainer approval):** `AGENTS.md` still
-  says "Offline only. No network calls in the app itself". Proposed new
-  wording: "Offline only for conversion and editing. No telemetry, no
-  accounts. The only permitted network activity is the optional,
-  disable-able update check (issue #12), which must never run during an
-  active job." Per repo rules, AGENTS.md changes are maintainer-approved;
-  this spike does not edit it.
+- **Repo rule amendment (applied 2026-12-30 with maintainer approval):**
+  `AGENTS.md` now reads "Offline tools + built-in update" — conversion
+  and editing make no network calls; the only permitted network activity
+  is the optional, disable-able built-in update check (issue #12), which
+  must never run during an active job; no telemetry, no accounts.
 
 ## Sources
 

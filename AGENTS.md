@@ -7,7 +7,10 @@ Offline, open-source desktop file converter for Windows and Linux. Rust workspac
 
 - **Clean-room.** Never copy source code, assets, icons, or branding from any
   existing converter app. All code and design must be original.
-- **Offline only.** No network calls in the app itself, no telemetry, no accounts.
+- **Offline tools + built-in update.** Conversion and editing make no network
+  calls. The only permitted network activity is the optional, disable-able
+  built-in update check (issue #12), which must never run during an active
+  job. No telemetry, no accounts.
 - **Originals are never modified.** All output goes to a user-chosen folder;
   never overwrite an input file; append `-1`, `-2`, ... on name collisions.
 - **Never commit, push, or merge without explicit user approval.**

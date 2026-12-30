@@ -218,7 +218,7 @@ impl AppView {
             .border_color(t.border)
             .child(self.sidebar_header(false, t, cx))
             .child(nav)
-            .child(self.runtime_card(cx))
+            .child(self.runtime_status_row(false, t, cx))
             .child(self.sidebar_footer(false, t, cx))
     }
 
@@ -261,7 +261,7 @@ impl AppView {
             .border_color(t.border)
             .child(self.sidebar_header(true, t, cx))
             .child(nav)
-            .child(self.runtime_dots(t, cx))
+            .child(self.runtime_status_row(true, t, cx))
             .child(self.sidebar_footer(true, t, cx))
     }
 
@@ -426,19 +426,29 @@ impl AppView {
             ThemeMode::Dark => "Dark",
             ThemeMode::Light => "Light",
         };
-        let toggle = div()
+        // Icon buttons (maintainer feedback): compact glyphs with
+        // tooltips instead of full-width rows — the footer stays one
+        // short row in both sidebar modes.
+        let theme_glyph = match self.theme_mode {
+            ThemeMode::Dark => "☾",
+            ThemeMode::Light => "☀",
+        };
+        let theme_button = div()
             .id("theme-toggle")
+            .size(px(34.))
             .flex()
             .items_center()
-            .justify_between()
-            .w_full()
-            .px_2()
-            .py_2()
+            .justify_center()
             .rounded_md()
             .cursor_pointer()
-            .text_sm()
+            .text_base()
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+            .child(theme_glyph)
+            .tooltip(tooltip(
+                format!("Theme: {mode_label} (click to toggle)"),
+                t,
+            ))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.theme_mode = match this.theme_mode {
                     ThemeMode::Dark => ThemeMode::Light,
@@ -447,76 +457,52 @@ impl AppView {
                 this.persist_ui_prefs();
                 cx.notify();
             }));
-
-        if collapsed {
-            let mark = match self.theme_mode {
-                ThemeMode::Dark => "D",
-                ThemeMode::Light => "L",
-            };
-            div()
-                .border_t_1()
-                .border_color(t.border)
-                .p_2()
-                .child(
-                    toggle
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(mark),
-                        )
-                        .tooltip(tooltip(
-                            format!("Theme: {mode_label} (click to toggle)"),
-                            t,
-                        )),
-                )
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .border_t_1()
-                .border_color(t.border)
-                .p_2()
-                .child(
-                    toggle
-                        .child(div().child("Theme"))
-                        .child(div().text_xs().child(mode_label))
-                        .tooltip(tooltip("Toggle dark / light theme".to_string(), t)),
-                )
-                .child(
-                    div()
-                        .id("sidebar-settings")
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .w_full()
-                        .px_2()
-                        .py_2()
-                        .rounded_md()
-                        .text_sm()
-                        .text_color(t.text_muted)
-                        .opacity(0.5)
-                        .child(div().child("Settings"))
-                        .child(div().text_xs().child("Soon"))
-                        .tooltip(tooltip("Planned — not implemented yet".to_string(), t)),
-                )
-        }
-    }
-
-    /// Collapsed runtime status: one dot per runtime, tooltip + click to
-    /// open the download dialog when action is needed (issue #17).
-    fn runtime_dots(&mut self, t: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut row = div()
+        let settings_button = div()
+            .id("sidebar-settings")
+            .size(px(34.))
             .flex()
             .items_center()
             .justify_center()
-            .gap_2()
-            .py_2()
+            .rounded_md()
+            .text_base()
+            .text_color(t.text_muted)
+            .opacity(0.5)
+            .child("⚙")
+            .tooltip(tooltip(
+                "Settings — planned, not implemented yet".to_string(),
+                t,
+            ));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
             .border_t_1()
-            .border_color(t.border);
+            .border_color(t.border)
+            .px_2()
+            .py_2()
+            .when(collapsed, |d| d.justify_center())
+            .when(!collapsed, |d| d.justify_end())
+            .child(theme_button)
+            .child(settings_button)
+    }
+
+    /// Compact runtime status (maintainer feedback): one short row of
+    /// status chips instead of a card — dot + label, tooltip carries the
+    /// status, click opens the download dialog when action is needed
+    /// (issue #17). Collapsed mode shows the dots only.
+    fn runtime_status_row(
+        &mut self,
+        collapsed: bool,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .when(collapsed, |d| d.justify_center());
         for (kind, label) in [
             (RuntimeKind::Ffmpeg, "FFmpeg"),
             (RuntimeKind::Upscaler, "AI upscaler"),
@@ -530,20 +516,28 @@ impl AppView {
             };
             let status_text = match status {
                 RuntimeStatus::Ready => "installed".to_string(),
-                RuntimeStatus::Missing => "not installed".to_string(),
+                RuntimeStatus::Missing => "not installed — click to download".to_string(),
                 RuntimeStatus::Downloading => format!(
                     "downloading {}%",
                     (self.model.download_progress() * 100.0).round() as u32
                 ),
-                RuntimeStatus::Failed => "download failed".to_string(),
+                RuntimeStatus::Failed => "download failed — click to retry".to_string(),
             };
             row = row.child(
                 div()
-                    .id(format!("runtime-dot-{label}"))
-                    .size(px(10.))
-                    .rounded_full()
-                    .bg(color)
+                    .id(format!("runtime-chip-{label}"))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .py_1()
+                    .rounded_md()
                     .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .child(div().size(px(8.)).rounded_full().bg(color))
+                    .when(!collapsed, |d| {
+                        d.child(div().text_xs().text_color(t.text_muted).child(label))
+                    })
                     .tooltip(tooltip(format!("{label}: {status_text}"), t))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if matches!(
@@ -557,93 +551,5 @@ impl AppView {
             );
         }
         row
-    }
-
-    /// Bottom status card: runtime availability + one-click download
-    /// (issue #17). Sits below the nav via `mt_auto`.
-    fn runtime_card(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme::tokens(self.theme_mode);
-        div()
-            .mt_auto()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded_md()
-            .bg(t.bg)
-            .border_1()
-            .border_color(t.border)
-            .p_3()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.text_muted)
-                    .child("Runtimes"),
-            )
-            .child(self.runtime_row(RuntimeKind::Ffmpeg, "FFmpeg", cx))
-            .child(self.runtime_row(RuntimeKind::Upscaler, "AI upscaler", cx))
-    }
-
-    fn runtime_row(
-        &mut self,
-        kind: RuntimeKind,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let status = self.model.runtime_status(kind);
-        let t = theme::tokens(self.theme_mode);
-        let status_text = match status {
-            RuntimeStatus::Ready => "Installed".to_string(),
-            RuntimeStatus::Missing => "Not installed".to_string(),
-            RuntimeStatus::Downloading => format!(
-                "Downloading {}%",
-                (self.model.download_progress() * 100.0).round() as u32
-            ),
-            RuntimeStatus::Failed => "Download failed".to_string(),
-        };
-        let status_color = match status {
-            RuntimeStatus::Ready => t.ok,
-            RuntimeStatus::Failed => t.error,
-            _ => t.text_muted,
-        };
-        let button_label = match status {
-            RuntimeStatus::Failed => Some("Retry"),
-            RuntimeStatus::Missing => Some("Download"),
-            _ => None,
-        };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_sm().child(label))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(status_color)
-                            .child(status_text),
-                    ),
-            )
-            .when_some(button_label, |d, text| {
-                d.child(
-                    div()
-                        .id(format!("runtime-download-{label}"))
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(t.primary)
-                        .text_color(t.on_primary)
-                        .text_xs()
-                        .cursor_pointer()
-                        .child(text)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model.open_runtime_dialog(kind);
-                            cx.notify();
-                        })),
-                )
-            })
     }
 }

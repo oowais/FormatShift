@@ -40,7 +40,7 @@ controls.
 | hover | nav rows, tool cards, buttons, inspector resize handle |
 | focus | sidebar focus-row ring (keyboard nav); grid card focus planned with the palette |
 | selection | soft-blue nav rows and cards, blue left indicator on nav rows |
-| disabled | Convert button (until job wiring); Settings row marked "Soon" |
+| disabled | Convert button (until job wiring); Settings icon button (tooltip "planned") |
 | loading | runtime download progress dialog + sidebar percentage |
 | error | runtime download error dialog with retry; readable core errors (job queue surfacing planned) |
 

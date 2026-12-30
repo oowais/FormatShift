@@ -28,3 +28,23 @@ Offline, open-source desktop file converter for Windows and Linux. Rust workspac
 - FFmpeg is driven as a bundled binary via `std::process::Command` — no FFI bindings.
 - `crates/core` must not depend on any UI crate.
 - Errors surface as readable messages, never panics.
+
+## Engineering rules from phase 1-2 review (2026-12-30)
+
+- **Structured errors.** Core APIs return a `thiserror`-based error enum. No
+  string sentinels (e.g. `e == "cancelled"`); cancellation is a dedicated
+  variant.
+- **No panics in library code.** No `unwrap`/`expect` in non-test core
+  code; handle poisoned locks and process-wait errors as normal errors.
+  Tests may unwrap.
+- **Pinned binaries only.** Every downloaded binary (FFmpeg, realesrgan, ...)
+  is version-pinned with a committed SHA256 verified before use; never track
+  `latest`. Provide a PowerShell fetch script for Windows alongside POSIX
+  ones.
+- **CI at every phase boundary.** `cargo test --workspace` runs green on
+  Windows and Linux in GitHub Actions before a phase is committed. Skipped
+  integration samples are reported explicitly, never silently.
+- **Remux before re-encode.** Probe input codecs; if compatible with the
+  target container, stream-copy (`-c copy`) instead of re-encoding.
+- **Cancellation everywhere.** Long-running jobs (including image/PDF work)
+  check cancellation between units of work, not only FFmpeg jobs.

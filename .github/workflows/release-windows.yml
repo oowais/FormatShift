@@ -22,24 +22,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # The fetch scripts keep verified archives and skip re-downloading;
-      # this cache carries them between runs. The key includes the scripts'
-      # content, so a pin change invalidates it automatically.
-      - name: Cache pinned binary archives
-        uses: actions/cache@v4
-        with:
-          path: binaries/
-          key: pinned-binaries-${{ runner.os }}-${{ hashFiles('binaries/fetch_binaries.sh', 'binaries/fetch_binaries.ps1') }}
-          restore-keys: |
-            pinned-binaries-${{ runner.os }}-
-
-      - name: Fetch pinned binaries (FFmpeg, realesrgan)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File binaries\fetch_binaries.ps1 -Windows
-          if ($LASTEXITCODE -ne 0) { throw "fetch_binaries.ps1 failed" }
-
+      # FFmpeg/realesrgan are NOT bundled into releases (issue #17): the
+      # app downloads them once, with explicit user consent, on first use.
       - name: Build release binary
         run: cargo build --release -p formatshift-app
 
@@ -94,11 +78,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
           $stage = "$env:RUNNER_TEMP\formatshift-stage"
-          New-Item -ItemType Directory -Force "$stage\binaries\models" | Out-Null
+          New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item target\release\formatshift.exe $stage\
-          Copy-Item binaries\ffmpeg.exe, binaries\ffprobe.exe, binaries\realesrgan-ncnn-vulkan.exe "$stage\binaries\"
-          Copy-Item binaries\vcomp140.dll "$stage\binaries\" -ErrorAction SilentlyContinue
-          Copy-Item binaries\models\* "$stage\binaries\models\"
           Copy-Item LICENSE, THIRD-PARTY.md, README.md $stage\
           New-Item -ItemType Directory -Force packaging\out | Out-Null
           $out = (Resolve-Path packaging\out).Path

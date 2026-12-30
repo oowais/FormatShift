@@ -1,7 +1,8 @@
 name: AppImage
 
 # Linux packaging: builds FormatShift-<version>-x86_64.AppImage from the
-# release binary plus the pinned bundled binaries.
+# release binary alone. FFmpeg/realesrgan are NOT bundled (issue #17):
+# the app downloads them once, with user consent, on first use.
 #
 # Triggers:
 # - v* tag push: builds AND publishes the AppImage + SHA256 as assets on
@@ -29,21 +30,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-
-      # The fetch scripts keep verified archives and skip re-downloading;
-      # this cache carries them between runs. The key includes the scripts'
-      # content, so a pin change invalidates it automatically.
-      - name: Cache pinned binary archives
-        uses: actions/cache@v4
-        with:
-          path: binaries/
-          key: pinned-binaries-${{ runner.os }}-${{ hashFiles('binaries/fetch_binaries.sh', 'binaries/fetch_binaries.ps1') }}
-          restore-keys: |
-            pinned-binaries-${{ runner.os }}-
-
-      # Pinned binaries only: the fetch script verifies SHA256 before use.
-      - name: Fetch pinned FFmpeg + upscaler
-        run: sh binaries/fetch_binaries.sh
 
       - name: Build AppImage
         run: sh packaging/build-appimage.sh

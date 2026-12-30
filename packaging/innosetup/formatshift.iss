@@ -3,8 +3,9 @@
 ; CI compiles this with:
 ;   ISCC.exe /DAppVersion=<ver> /DStageDir=<abs staging dir> /DOutDir=<abs out dir> packaging/innosetup/formatshift.iss
 ;
-; The staging dir must contain: formatshift.exe, binaries\ (ffmpeg, ffprobe,
-; realesrgan-ncnn-vulkan + models), LICENSE, THIRD-PARTY.md, README.md.
+; The staging dir must contain: formatshift.exe, LICENSE, THIRD-PARTY.md,
+; README.md. FFmpeg/realesrgan are NOT bundled (issue #17) — the app
+; downloads them once, with explicit user consent, on first use.
 ; Relative paths below (images) resolve against this script's directory.
 ;
 ; Wizard flow is intentionally short (3 screens):
@@ -49,7 +50,6 @@ DisableReadyPage=yes
 
 [Files]
 Source: "{#StageDir}\formatshift.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\binaries\*"; DestDir: "{app}\binaries"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion

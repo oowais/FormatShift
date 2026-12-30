@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
-# Build FormatShift-<version>-x86_64.AppImage from the release binary plus
-# the pinned bundled binaries (FFmpeg/ffprobe/realesrgan + models).
+# Build FormatShift-<version>-x86_64.AppImage from the release binary.
+# FFmpeg/realesrgan are not bundled (issue #17): the app downloads them
+# once, with explicit user consent, into the user's data dir on first use.
 #
 # Usage (Linux):  sh packaging/build-appimage.sh [version]
 # Output:         packaging/out/FormatShift-<version>-x86_64.AppImage (+ .sha256)
@@ -27,13 +28,7 @@ mkdir -p "$CACHE" packaging/out
 echo "Building release binary (formatshift-app)..."
 cargo build --release -p formatshift-app
 
-# --- 2. Bundled binaries (pinned, SHA256-verified by the fetch script) -----
-if [ ! -f binaries/ffmpeg ] || [ ! -f binaries/ffprobe ]; then
-  echo "Bundled binaries missing; fetching pinned binaries..."
-  sh binaries/fetch_binaries.sh
-fi
-
-# --- 3. appimagetool (pinned + verified, extracted without FUSE) ----------
+# --- 2. appimagetool (pinned + verified, extracted without FUSE) ----------
 TOOL="$CACHE/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
 if [ ! -f "$TOOL" ]; then
   echo "Downloading appimagetool $APPIMAGETOOL_VERSION (pinned)..."
@@ -49,23 +44,13 @@ if [ ! -d "$CACHE/appimagetool-squashfs" ]; then
 fi
 APPIMAGETOOL="$ROOT/$CACHE/appimagetool-squashfs/AppRun"
 
-# --- 4. Assemble the AppDir ------------------------------------------------
+# --- 3. Assemble the AppDir ------------------------------------------------
 APPDIR="$CACHE/AppDir"
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/binaries" \
+mkdir -p "$APPDIR/usr/bin" \
   "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
 cp target/release/formatshift "$APPDIR/usr/bin/formatshift"
-
-# Runtime binaries live in usr/binaries: the app's discovery walks up from
-# the executable and finds <app>/usr/binaries next to usr/bin.
-for f in ffmpeg ffprobe; do
-  cp "binaries/$f" "$APPDIR/usr/binaries/$f"
-done
-if [ -f binaries/realesrgan-ncnn-vulkan ]; then
-  cp binaries/realesrgan-ncnn-vulkan "$APPDIR/usr/binaries/"
-  [ ! -d binaries/models ] || cp -r binaries/models "$APPDIR/usr/binaries/"
-fi
 
 cp packaging/appimage/formatshift.desktop "$APPDIR/formatshift.desktop"
 cp packaging/appimage/formatshift.png "$APPDIR/formatshift.png"
@@ -73,7 +58,7 @@ cp packaging/appimage/formatshift.png \
   "$APPDIR/usr/share/icons/hicolor/256x256/apps/formatshift.png"
 ln -s usr/bin/formatshift "$APPDIR/AppRun"
 
-# --- 5. Pack ----------------------------------------------------------------
+# --- 4. Pack ----------------------------------------------------------------
 OUT="packaging/out/FormatShift-$VERSION-x86_64.AppImage"
 rm -f "$OUT" "$OUT.sha256"
 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT"

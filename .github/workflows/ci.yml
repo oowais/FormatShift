@@ -18,8 +18,9 @@ on:
       - 'packaging/*.py'
       - 'packaging/appimage/**'
       - 'packaging/innosetup/**'
+      - 'packaging/build-appimage.sh'
       - 'docs/app-icon/**'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/*.yml'
   pull_request:
     paths:
       - 'crates/**/src/**'
@@ -33,8 +34,9 @@ on:
       - 'packaging/*.py'
       - 'packaging/appimage/**'
       - 'packaging/innosetup/**'
+      - 'packaging/build-appimage.sh'
       - 'docs/app-icon/**'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/*.yml'
   workflow_dispatch:
 
 jobs:

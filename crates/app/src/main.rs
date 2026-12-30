@@ -16,7 +16,7 @@
 
 mod ui;
 
-use formatshift_appmodel::AppModel;
+use formatshift_appmodel::{AppModel, ThemePref};
 use gpui::{
     App, Bounds, Context, FocusHandle, Render, TitlebarOptions, Window, WindowBounds, WindowOptions,
     prelude::*, px, size,
@@ -46,6 +46,22 @@ impl Render for AppView {
     }
 }
 
+impl AppView {
+    /// Persist UI-only prefs (issue #20 item 7). Best-effort: a failed
+    /// save only means prefs don't survive the restart.
+    fn persist_ui_prefs(&self) {
+        let prefs = formatshift_appmodel::UiPrefs {
+            theme: match self.theme_mode {
+                ui::theme::ThemeMode::Dark => ThemePref::Dark,
+                ui::theme::ThemeMode::Light => ThemePref::Light,
+            },
+            sidebar_collapsed: self.sidebar_collapsed,
+            inspector_width: self.inspector_width,
+        };
+        let _ = formatshift_appmodel::save_ui_prefs(&prefs);
+    }
+}
+
 fn main() {
     // Phase 1 acceptance criterion stays available: print the full tool
     // tree generated from the registry.
@@ -68,14 +84,21 @@ fn main() {
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|cx| AppView {
-                    model: AppModel::new(),
-                    theme_mode: ui::theme::ThemeMode::default(),
-                    sidebar_collapsed: false,
-                    nav_focus: 0,
-                    nav_focus_visible: false,
-                    nav_focus_handle: cx.focus_handle(),
-                    inspector_width: 400.0,
+                cx.new(|cx| {
+                    // Issue #20 item 7: restore persisted UI prefs.
+                    let prefs = formatshift_appmodel::load_ui_prefs();
+                    AppView {
+                        model: AppModel::new(),
+                        theme_mode: match prefs.theme {
+                            ThemePref::Dark => ui::theme::ThemeMode::Dark,
+                            ThemePref::Light => ui::theme::ThemeMode::Light,
+                        },
+                        sidebar_collapsed: prefs.sidebar_collapsed,
+                        nav_focus: 0,
+                        nav_focus_visible: false,
+                        nav_focus_handle: cx.focus_handle(),
+                        inspector_width: prefs.inspector_width,
+                    }
                 })
             },
         )

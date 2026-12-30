@@ -42,6 +42,10 @@ impl AppView {
                 let width = f32::from(window.viewport_size().width) - f32::from(ev.position.x);
                 this.inspector_width = width.clamp(320.0, 480.0);
                 cx.notify();
+            }))
+            // Drag end: persist the chosen width (issue #20 item 7).
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| {
+                this.persist_ui_prefs();
             }));
 
         let content = div()

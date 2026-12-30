@@ -130,7 +130,10 @@ impl AppView {
             return;
         }
         match (ctrl, key) {
-            (true, "b") => self.sidebar_collapsed = !self.sidebar_collapsed,
+            (true, "b") => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+                self.persist_ui_prefs();
+            }
             (false, "up") => {
                 self.nav_focus = self.nav_focus.saturating_sub(1);
                 self.nav_focus_visible = true;
@@ -380,6 +383,7 @@ impl AppView {
             .tooltip(tooltip(action_text.to_string(), t))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.sidebar_collapsed = !this.sidebar_collapsed;
+                this.persist_ui_prefs();
                 cx.notify();
             }));
 
@@ -440,6 +444,7 @@ impl AppView {
                     ThemeMode::Dark => ThemeMode::Light,
                     ThemeMode::Light => ThemeMode::Dark,
                 };
+                this.persist_ui_prefs();
                 cx.notify();
             }));
 

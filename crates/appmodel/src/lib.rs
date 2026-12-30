@@ -18,7 +18,7 @@ use formatshift_core::types::{
     option_default, Category, JobStatus, OptionValue, Options, Tool,
 };
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -455,6 +455,141 @@ fn matches_search(tool: &Tool, query: &str) -> bool {
         .all(|token| haystack.contains(token))
 }
 
+// -- UI preferences persistence (issue #20 items 3/7) ------------------------
+
+/// Theme preference as plain data; the view maps it to its own theme enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemePref {
+    Dark,
+    Light,
+}
+
+/// Persisted UI-only state (issue #20 item 7). The view holds the live
+/// state; this crate only provides the UI-free load/save I/O.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiPrefs {
+    pub theme: ThemePref,
+    pub sidebar_collapsed: bool,
+    /// Inspector width in px; clamped to 320–480 on load.
+    pub inspector_width: f32,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            theme: ThemePref::Dark,
+            sidebar_collapsed: false,
+            inspector_width: 400.0,
+        }
+    }
+}
+
+/// Platform config directory; None when the environment vars are absent.
+fn config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("FormatShift"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(|p| PathBuf::from(p).join("Library/Application Support/FormatShift"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|p| p.join("FormatShift"))
+    }
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("ui-prefs.toml"))
+}
+
+/// Load prefs from the platform config dir. Defaults when the file is
+/// missing, unreadable, or malformed — fail-safe, never panics.
+pub fn load_ui_prefs() -> UiPrefs {
+    prefs_path()
+        .map(|p| load_ui_prefs_from(&p))
+        .unwrap_or_default()
+}
+
+pub fn load_ui_prefs_from(path: &Path) -> UiPrefs {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return UiPrefs::default();
+    };
+    parse_ui_prefs(&text).unwrap_or_default()
+}
+
+/// Save prefs to the platform config dir. Best-effort for callers: a
+/// failed save only means prefs don't survive the restart.
+pub fn save_ui_prefs(prefs: &UiPrefs) -> std::io::Result<()> {
+    match prefs_path() {
+        Some(p) => save_ui_prefs_to(&p, prefs),
+        None => Ok(()),
+    }
+}
+
+pub fn save_ui_prefs_to(path: &Path, prefs: &UiPrefs) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, render_ui_prefs(prefs))
+}
+
+fn render_ui_prefs(prefs: &UiPrefs) -> String {
+    let theme = match prefs.theme {
+        ThemePref::Dark => "dark",
+        ThemePref::Light => "light",
+    };
+    format!(
+        "theme = \"{theme}\"\nsidebar_collapsed = {}\ninspector_width = {}\n",
+        prefs.sidebar_collapsed, prefs.inspector_width
+    )
+}
+
+/// Lenient parser for the TOML-shaped prefs file: unknown keys and
+/// lines with invalid values are ignored; a file with no valid lines
+/// yields None (callers fall back to defaults).
+fn parse_ui_prefs(text: &str) -> Option<UiPrefs> {
+    let mut prefs = UiPrefs::default();
+    let mut seen_any = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim().trim_matches('"');
+        match key {
+            "theme" => match value {
+                "dark" => prefs.theme = ThemePref::Dark,
+                "light" => prefs.theme = ThemePref::Light,
+                _ => continue,
+            },
+            "sidebar_collapsed" => match value {
+                "true" => prefs.sidebar_collapsed = true,
+                "false" => prefs.sidebar_collapsed = false,
+                _ => continue,
+            },
+            "inspector_width" => {
+                let Ok(w) = value.parse::<f32>() else {
+                    continue;
+                };
+                prefs.inspector_width = w.clamp(320.0, 480.0);
+            }
+            _ => continue, // unknown key: forward-compatible ignore
+        }
+        seen_any = true;
+    }
+    if seen_any { Some(prefs) } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,6 +671,66 @@ mod tests {
         assert!(!model.download_active());
         assert_eq!(model.download_progress(), 0.0);
         assert_eq!(model.download_error(), None);
+    }
+
+    #[test]
+    fn ui_prefs_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-prefs-roundtrip-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ui-prefs.toml");
+        let prefs = UiPrefs {
+            theme: ThemePref::Light,
+            sidebar_collapsed: true,
+            inspector_width: 444.0,
+        };
+        save_ui_prefs_to(&path, &prefs).unwrap();
+        assert_eq!(load_ui_prefs_from(&path), prefs);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ui_prefs_missing_file_is_defaults() {
+        let path = std::env::temp_dir().join(format!(
+            "formatshift-prefs-missing-{}/nope.toml",
+            std::process::id()
+        ));
+        assert_eq!(load_ui_prefs_from(&path), UiPrefs::default());
+    }
+
+    #[test]
+    fn ui_prefs_malformed_lines_ignored_and_width_clamped() {
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-prefs-malformed-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ui-prefs.toml");
+        std::fs::write(
+            &path,
+            "theme = \"blue\"\nsidebar_collapsed = maybe\ninspector_width = 9999\nunknown_key = 1\n",
+        )
+        .unwrap();
+        let prefs = load_ui_prefs_from(&path);
+        assert_eq!(prefs.theme, ThemePref::Dark);
+        assert!(!prefs.sidebar_collapsed);
+        assert_eq!(prefs.inspector_width, 480.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ui_prefs_garbage_file_is_defaults() {
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-prefs-garbage-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ui-prefs.toml");
+        std::fs::write(&path, "!!!\n???\n").unwrap();
+        assert_eq!(load_ui_prefs_from(&path), UiPrefs::default());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

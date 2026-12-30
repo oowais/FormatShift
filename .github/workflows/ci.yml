@@ -53,6 +53,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The fetch scripts keep verified archives and skip re-downloading;
+      # this cache carries them between runs. The key includes the scripts'
+      # content, so a pin change invalidates it automatically.
+      - name: Cache pinned binary archives
+        uses: actions/cache@v4
+        with:
+          path: binaries/
+          key: pinned-binaries-${{ runner.os }}-${{ hashFiles('binaries/fetch_binaries.sh', 'binaries/fetch_binaries.ps1') }}
+          restore-keys: |
+            pinned-binaries-${{ runner.os }}-
+
       # Pinned binaries only: the fetch scripts verify SHA256 before use.
       # Integration tests report skipped samples explicitly in the log.
       - name: Fetch pinned FFmpeg + upscaler (Windows)

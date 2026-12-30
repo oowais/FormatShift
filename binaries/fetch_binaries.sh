@@ -6,6 +6,12 @@
 # version-pinned with a committed SHA256; "latest" URLs are never tracked.
 # Windows users can also use binaries/fetch_binaries.ps1 (PowerShell).
 #
+# Downloaded archives are KEPT in ./binaries and re-verified on every run:
+# if an archive is present and matches its pinned SHA256, the download is
+# skipped. This makes re-runs (local dev, CI cache restores) instant while
+# staying fail-closed — a corrupt or stale archive is re-downloaded, and a
+# mismatch after download aborts.
+#
 # Usage:
 #   sh binaries/fetch_binaries.sh
 
@@ -47,19 +53,37 @@ verify() {
   fi
 }
 
+fetch() {
+  # fetch <url> <outfile> <expected-sha256>
+  # Reuses a previously downloaded file when it verifies against the pinned
+  # hash; otherwise downloads and verifies. Fails closed on mismatch.
+  url="$1"; out="$2"; sha="$3"
+  if [ -f "$out" ]; then
+    actual=$(sha256sum "$out" | cut -d' ' -f1)
+    if [ "$actual" = "$sha" ]; then
+      echo "Using cached $out (SHA256 verified)"
+      return 0
+    fi
+    echo "Cached $out failed verification, re-downloading" >&2
+    rm -f "$out"
+  fi
+  echo "Downloading $out"
+  curl -fL --retry 3 -o "$out" "$url"
+  verify "$out" "$sha"
+}
+
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*|Windows*)
     # gyan.dev full build (native HEIF demuxer for HEIC/AVIF), pinned.
     BASE="https://www.gyan.dev/ffmpeg/builds/packages"
     PKG="ffmpeg-2026-12-24-git-2e805fa820-full_build.7z"
     SHA="1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08"
-    echo "Downloading FFmpeg (Windows, pinned $PKG)"
-    curl -fL --retry 3 -o "$PKG" "$BASE/$PKG"
-    verify "$PKG" "$SHA"
+    echo "FFmpeg (Windows, pinned $PKG)"
+    fetch "$BASE/$PKG" "$PKG" "$SHA"
     7z x -y -oextract "$PKG" >/dev/null
     find extract -name 'ffmpeg.exe' -exec cp {} ./ffmpeg.exe \;
     find extract -name 'ffprobe.exe' -exec cp {} ./ffprobe.exe \;
-    rm -rf extract "$PKG"
+    rm -rf extract
     [ -f ./ffmpeg.exe ] && [ -f ./ffprobe.exe ] || { echo "ERROR: ffmpeg/ffprobe missing after extracting $PKG" >&2; exit 1; }
     ;;
   Linux*)
@@ -67,15 +91,14 @@ case "$(uname -s)" in
     BASE="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-29-12-42"
     PKG="ffmpeg-N-131092-gd54a7f7220-linux64-gpl.tar.xz"
     SHA="ff049ec81f3e142ef51dd0f7d3ee7d5ea1a98be3661f25cf4980dc0735963e2d"
-    echo "Downloading FFmpeg (Linux, pinned $PKG)"
-    curl -fL --retry 3 -o "$PKG" "$BASE/$PKG"
-    verify "$PKG" "$SHA"
+    echo "FFmpeg (Linux, pinned $PKG)"
+    fetch "$BASE/$PKG" "$PKG" "$SHA"
     mkdir -p extract && tar -xJf "$PKG" -C extract
     # Binaries live in <top-dir>/bin/ inside the archive; search the whole
     # extraction at any depth so a layout change can never silently no-op.
     find extract -name ffmpeg -type f -exec cp {} ./ffmpeg \;
     find extract -name ffprobe -type f -exec cp {} ./ffprobe \;
-    rm -rf extract "$PKG"
+    rm -rf extract
     [ -f ./ffmpeg ] && [ -f ./ffprobe ] || { echo "ERROR: ffmpeg/ffprobe missing after extracting $PKG" >&2; exit 1; }
     chmod +x ./ffmpeg ./ffprobe
     ;;
@@ -87,16 +110,14 @@ case "$(uname -s)" in
     FFMPEG_SHA="444c55d14be960e76a14c469228ba703fd9007b5e4cd1c90e03e8e88e0802877"
     FFPROBE_PKG="ffprobe-9.1.7z"
     FFPROBE_SHA="ae9529fb2b21438548b7011bee2c1e3bb90c500d688d5d20f0a38407249cac86"
-    echo "Downloading FFmpeg (macOS, pinned 9.1)"
-    curl -fL --retry 3 -o "$FFMPEG_PKG" "$BASE/$FFMPEG_PKG"
-    curl -fL --retry 3 -o "$FFPROBE_PKG" "$BASE/$FFPROBE_PKG"
-    verify "$FFMPEG_PKG" "$FFMPEG_SHA"
-    verify "$FFPROBE_PKG" "$FFPROBE_SHA"
+    echo "FFmpeg (macOS, pinned 9.1)"
+    fetch "$BASE/$FFMPEG_PKG" "$FFMPEG_PKG" "$FFMPEG_SHA"
+    fetch "$BASE/$FFPROBE_PKG" "$FFPROBE_PKG" "$FFPROBE_SHA"
     7z x -y -oextract "$FFMPEG_PKG" >/dev/null
     7z x -y -oextract "$FFPROBE_PKG" >/dev/null
     find extract -name ffmpeg -exec cp {} ./ffmpeg \;
     find extract -name ffprobe -exec cp {} ./ffprobe \;
-    rm -rf extract "$FFMPEG_PKG" "$FFPROBE_PKG"
+    rm -rf extract
     [ -f ./ffmpeg ] && [ -f ./ffprobe ] || { echo "ERROR: ffmpeg/ffprobe missing after extraction" >&2; exit 1; }
     chmod +x ./ffmpeg ./ffprobe
     ;;
@@ -122,13 +143,12 @@ case "$(uname -s)" in
     ESRGAN_SHA="f1cc31f13398126ddec25a186b9e50c7ab3e4f2bc011d0222331b43ce2037d3b"
     ;;
 esac
-echo "Downloading realesrgan-ncnn-vulkan (pinned v0.2.0)"
-curl -fL --retry 3 -o "$ESRGAN_PKG" "$ESRGAN_BASE/$ESRGAN_PKG"
-verify "$ESRGAN_PKG" "$ESRGAN_SHA"
+echo "realesrgan-ncnn-vulkan (pinned v0.2.0)"
+fetch "$ESRGAN_BASE/$ESRGAN_PKG" "$ESRGAN_PKG" "$ESRGAN_SHA"
 7z x -y -oesrgan-extract "$ESRGAN_PKG" >/dev/null
 find esrgan-extract -type f -name 'realesrgan-ncnn-vulkan*' -exec cp {} . \;
 find esrgan-extract -type f -name 'vcomp*.dll' -exec cp {} . \; 2>/dev/null || true
-rm -rf esrgan-extract "$ESRGAN_PKG"
+rm -rf esrgan-extract
 ls realesrgan-ncnn-vulkan* >/dev/null 2>&1 || { echo "ERROR: realesrgan-ncnn-vulkan binary missing after extraction" >&2; exit 1; }
 
 # --- AI model weights (platform-independent) ---
@@ -138,10 +158,8 @@ ls realesrgan-ncnn-vulkan* >/dev/null 2>&1 || { echo "ERROR: realesrgan-ncnn-vul
 # SHA256 below is verified on every fetch. See ../THIRD-PARTY.md.
 MODELS_BASE="https://huggingface.co/edgetools/realesrgan/resolve/main"
 mkdir -p models
-echo "Downloading AI model weights (pinned)"
-curl -fL --retry 3 -o models/realesrgan-x4plus.param "$MODELS_BASE/realesrgan-x4plus.param"
-curl -fL --retry 3 -o models/realesrgan-x4plus.bin "$MODELS_BASE/realesrgan-x4plus.bin"
-verify models/realesrgan-x4plus.param "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86"
-verify models/realesrgan-x4plus.bin "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf"
+echo "AI model weights (pinned)"
+fetch "$MODELS_BASE/realesrgan-x4plus.param" models/realesrgan-x4plus.param "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86"
+fetch "$MODELS_BASE/realesrgan-x4plus.bin" models/realesrgan-x4plus.bin "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf"
 
 echo "Done. FFmpeg binaries are in $(pwd)"

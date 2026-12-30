@@ -4,6 +4,12 @@
 # verifies its SHA256 before use. Requires 7-Zip (7z.exe) on PATH for
 # extraction — NanaZip and the GitHub Actions windows runners provide it.
 #
+# Downloaded archives are KEPT in ./binaries and re-verified on every run:
+# if a file is present and matches its pinned SHA256, the download is
+# skipped. Re-runs (local dev, CI cache restores) are instant while staying
+# fail-closed — a corrupt or stale file is re-downloaded, and a mismatch
+# after download aborts.
+#
 # Usage:
 #   powershell -File binaries/fetch_binaries.ps1
 
@@ -27,19 +33,34 @@ function Invoke-DownloadWithRetry {
     }
 }
 
+function Get-PinnedFile {
+    param([string]$Uri, [string]$OutFile, [string]$ExpectedSha)
+    # Reuses a previously downloaded file when it verifies against the
+    # pinned hash; otherwise downloads and verifies. Fails closed.
+    if (Test-Path $OutFile) {
+        $existing = (Get-FileHash -Algorithm SHA256 $OutFile).Hash.ToLower()
+        if ($existing -eq $ExpectedSha) {
+            Write-Host "Using cached $OutFile (SHA256 verified)"
+            return
+        }
+        Write-Host "Cached $OutFile failed verification, re-downloading"
+        Remove-Item -Force $OutFile
+    }
+    Write-Host "Downloading $OutFile"
+    Invoke-DownloadWithRetry -Uri $Uri -OutFile $OutFile
+    $actual = (Get-FileHash -Algorithm SHA256 $OutFile).Hash.ToLower()
+    if ($actual -ne $ExpectedSha) {
+        Write-Error "SHA256 MISMATCH for $OutFile`n  expected: $ExpectedSha`n  actual:   $actual"
+        exit 1
+    }
+}
+
 $Base = 'https://www.gyan.dev/ffmpeg/builds/packages'
 $Pkg = 'ffmpeg-2026-12-24-git-2e805fa820-full_build.7z'
 $ExpectedSha = '1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08'
 
-Write-Host "Downloading FFmpeg (Windows, pinned $Pkg)"
-Invoke-DownloadWithRetry -Uri "$Base/$Pkg" -OutFile $Pkg
-
-Write-Host 'Verifying SHA256'
-$ActualSha = (Get-FileHash -Algorithm SHA256 $Pkg).Hash.ToLower()
-if ($ActualSha -ne $ExpectedSha) {
-    Write-Error "SHA256 MISMATCH for $Pkg`n  expected: $ExpectedSha`n  actual:   $ActualSha"
-    exit 1
-}
+Write-Host "FFmpeg (Windows, pinned $Pkg)"
+Get-PinnedFile -Uri "$Base/$Pkg" -OutFile $Pkg -ExpectedSha $ExpectedSha
 
 Write-Host 'Extracting'
 & 7z x -y "-oextract" $Pkg | Out-Null
@@ -50,7 +71,7 @@ Get-ChildItem -Path 'extract' -Filter 'ffmpeg.exe' -Recurse |
 Get-ChildItem -Path 'extract' -Filter 'ffprobe.exe' -Recurse |
     Select-Object -First 1 | Copy-Item -Destination './ffprobe.exe'
 
-Remove-Item -Recurse -Force 'extract', $Pkg
+Remove-Item -Recurse -Force 'extract'
 if (-not (Test-Path './ffmpeg.exe') -or -not (Test-Path './ffprobe.exe')) {
     Write-Error "ffmpeg/ffprobe missing after extracting $Pkg"; exit 1
 }
@@ -60,20 +81,15 @@ $EsrganBase = 'https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/downl
 $EsrganPkg = 'realesrgan-ncnn-vulkan-v0.2.0-windows.zip'
 $EsrganSha = '1bbbdb12d470af80b035c773682e144c6c2f6ece9210832a289af0a48ce3fa9a'
 
-Write-Host "Downloading realesrgan-ncnn-vulkan (pinned v0.2.0)"
-Invoke-DownloadWithRetry -Uri "$EsrganBase/$EsrganPkg" -OutFile $EsrganPkg
-$ActualEsrganSha = (Get-FileHash -Algorithm SHA256 $EsrganPkg).Hash.ToLower()
-if ($ActualEsrganSha -ne $EsrganSha) {
-    Write-Error "SHA256 MISMATCH for $EsrganPkg`n  expected: $EsrganSha`n  actual:   $ActualEsrganSha"
-    exit 1
-}
+Write-Host "realesrgan-ncnn-vulkan (pinned v0.2.0)"
+Get-PinnedFile -Uri "$EsrganBase/$EsrganPkg" -OutFile $EsrganPkg -ExpectedSha $EsrganSha
 & 7z x -y "-oesrgan-extract" $EsrganPkg | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Error '7z extraction failed'; exit 1 }
 Get-ChildItem -Path 'esrgan-extract' -Filter 'realesrgan-ncnn-vulkan*' -Recurse -File |
     Copy-Item -Destination '.'
 Get-ChildItem -Path 'esrgan-extract' -Filter 'vcomp*.dll' -Recurse -File |
     Copy-Item -Destination '.'
-Remove-Item -Recurse -Force 'esrgan-extract', $EsrganPkg
+Remove-Item -Recurse -Force 'esrgan-extract'
 if (-not (Test-Path './realesrgan-ncnn-vulkan.exe')) {
     Write-Error 'realesrgan-ncnn-vulkan.exe missing after extraction'; exit 1
 }
@@ -83,16 +99,8 @@ if (-not (Test-Path './realesrgan-ncnn-vulkan.exe')) {
 # independent mirrors agreed byte-for-byte at pin time (see THIRD-PARTY.md).
 $ModelsBase = 'https://huggingface.co/edgetools/realesrgan/resolve/main'
 New-Item -ItemType Directory -Force -Path 'models' | Out-Null
-Write-Host 'Downloading AI model weights (pinned)'
-Invoke-DownloadWithRetry -Uri "$ModelsBase/realesrgan-x4plus.param" -OutFile "models/realesrgan-x4plus.param"
-Invoke-DownloadWithRetry -Uri "$ModelsBase/realesrgan-x4plus.bin" -OutFile "models/realesrgan-x4plus.bin"
-$ParamSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.param').Hash.ToLower()
-$BinSha = (Get-FileHash -Algorithm SHA256 'models/realesrgan-x4plus.bin').Hash.ToLower()
-if ($ParamSha -ne '35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86') {
-    Write-Error "SHA256 MISMATCH for models/realesrgan-x4plus.param"; exit 1
-}
-if ($BinSha -ne '713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf') {
-    Write-Error "SHA256 MISMATCH for models/realesrgan-x4plus.bin"; exit 1
-}
+Write-Host 'AI model weights (pinned)'
+Get-PinnedFile -Uri "$ModelsBase/realesrgan-x4plus.param" -OutFile "models/realesrgan-x4plus.param" -ExpectedSha '35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86'
+Get-PinnedFile -Uri "$ModelsBase/realesrgan-x4plus.bin" -OutFile "models/realesrgan-x4plus.bin" -ExpectedSha '713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf'
 
 Write-Host "Done. FFmpeg binaries are in $(Get-Location)"

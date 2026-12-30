@@ -46,9 +46,11 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      # Integration tests resolve FFmpeg through runtime::resolve_any();
-      # point them at the pinned binaries the fetch scripts provide.
+      # Integration tests resolve runtimes through runtime::resolve_any() /
+      # upscale::discover(); point them at the pinned binaries the fetch
+      # scripts provide.
       FORMATSHIFT_FFMPEG_DIR: ${{ github.workspace }}/binaries
+      FORMATSHIFT_UPSCALER_DIR: ${{ github.workspace }}/binaries
     steps:
       - uses: actions/checkout@v4
 

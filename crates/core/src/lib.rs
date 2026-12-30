@@ -3,6 +3,7 @@
 //! This crate contains all conversion logic and deliberately has no UI
 //! imports. The desktop app (`formatshift-app`) depends on this crate.
 
+pub mod dl;
 pub mod engine;
 pub mod error;
 pub mod ffmpeg;

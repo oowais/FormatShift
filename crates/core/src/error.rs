@@ -21,6 +21,16 @@ pub enum Error {
         reason: String,
     },
 
+    #[error("download failed: {0}")]
+    Download(String),
+
+    #[error("SHA256 mismatch for {file}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        file: String,
+        expected: String,
+        actual: String,
+    },
+
     #[error("FFmpeg failed:\n{0}")]
     FfmpegFailed(String),
 

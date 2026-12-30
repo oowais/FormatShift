@@ -20,6 +20,23 @@ hayro = "0.10"
 flate2 = "1"
 kamadak-exif = "0.6"
 thiserror = "2"
+# Runtime download manager (issue #17): pinned archives are downloaded on
+# demand with user consent and extracted in-app, pure Rust only. ureq uses
+# rustls with the ring provider (no cmake/aws-lc build requirement).
+ureq = { version = "3", default-features = false, features = [
+    "rustls-no-provider",
+    "rustls-webpki-roots",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
+sha2 = "0.10"
+sevenz-rust2 = "0.30"
+lzma-rust2 = "0.27"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+tar = "0.4"
 
 [dev-dependencies]
 # Used only to generate test samples (AVIF via FFmpeg, HEIC via heic-rs).

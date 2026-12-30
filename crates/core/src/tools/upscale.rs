@@ -1,9 +1,10 @@
 //! AI upscaler: driver around the `realesrgan-ncnn-vulkan` binary.
 //!
-//! Runs fully offline on the GPU via Vulkan. The binary is bundled like
-//! FFmpeg (see `binaries/`); discovery checks the bundled location first,
-//! then PATH. The working directory is set to the binary's folder so the
-//! bundled `models/` directory resolves.
+//! Runs fully offline on the GPU via Vulkan. The binary is never shipped
+//! with the app (issue #17): discovery checks the `FORMATSHIFT_UPSCALER_DIR`
+//! override, then the per-user runtime folder where a consented download
+//! lands. The working directory is set to the binary's folder so the
+//! `models/` directory resolves.
 //!
 //! Note: this binary is Vulkan-only — there is no CPU mode. When no Vulkan
 //! device is available the driver returns a readable error instead of
@@ -51,36 +52,24 @@ pub struct UpscaleReport {
     pub warnings: Vec<String>,
 }
 
-/// Find the realesrgan-ncnn-vulkan binary: bundled first, then PATH.
+/// Environment variable naming a directory containing the realesrgan binary.
+pub const OVERRIDE_ENV: &str = "FORMATSHIFT_UPSCALER_DIR";
+
+/// Find the realesrgan-ncnn-vulkan binary: explicit override directory,
+/// then the per-user runtime folder (where a consented download lands).
+/// The app never ships the binary itself (issue #17).
 pub fn discover() -> Option<PathBuf> {
-    for dir in bundled_dirs() {
-        let candidate = exe_in(&dir, "realesrgan-ncnn-vulkan");
+    if let Some(dir) = std::env::var_os(OVERRIDE_ENV) {
+        let candidate = exe_in(Path::new(&dir), "realesrgan-ncnn-vulkan");
         if candidate.is_file() {
             return Some(candidate);
         }
     }
-    find_on_path("realesrgan-ncnn-vulkan")
-}
-
-fn bundled_dirs() -> Vec<PathBuf> {
-    // Walk up from the executable and the working directory (up to 8 levels
-    // each) — Cargo's target layout depth varies across versions.
-    let mut dirs = Vec::new();
-    let mut push_ancestors = |start: Option<&Path>| {
-        let mut dir = start;
-        for _ in 0..8 {
-            let Some(d) = dir else { break };
-            dirs.push(d.join("binaries"));
-            dir = d.parent();
-        }
-    };
-    if let Ok(exe) = std::env::current_exe() {
-        push_ancestors(exe.parent());
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        push_ancestors(Some(cwd.as_path()));
-    }
-    dirs
+    let candidate = exe_in(
+        &crate::runtime::user_runtime_dir(),
+        "realesrgan-ncnn-vulkan",
+    );
+    candidate.is_file().then_some(candidate)
 }
 
 fn exe_in(dir: &Path, name: &str) -> PathBuf {
@@ -89,17 +78,6 @@ fn exe_in(dir: &Path, name: &str) -> PathBuf {
     } else {
         dir.join(name)
     }
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = exe_in(&dir, name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 /// Upscale `input` by `scale` (2 or 4) into `output`.

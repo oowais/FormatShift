@@ -15,7 +15,7 @@ uploaded, and originals are never modified.
 > options, output destination, job progress, and runtime-consent gating.
 > Packaging (Inno Setup, AppImage, portable ZIP) and the signed Windows
 > auto-updater are done. Remaining: non-segmented option editors
-> (sliders, text, time ranges, aspect), and periodic update checks.
+> (sliders, text, time ranges, aspect).
 
 ## Build
 

@@ -115,6 +115,9 @@ pub struct AppModel {
     download_error: Option<String>,
     update_state: UpdateState,
     update_task: Option<update::UpdateTask>,
+    /// Last update-check attempt, for periodic scheduling (issue #12
+    /// follow-up). Instant keeps this crate UI-free and testable.
+    last_update_check: Option<std::time::Instant>,
 }
 
 impl Default for AppModel {
@@ -142,6 +145,7 @@ impl AppModel {
             download_error: None,
             update_state: UpdateState::Idle,
             update_task: None,
+            last_update_check: None,
         };
         model.refresh_runtime_status();
         model

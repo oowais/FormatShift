@@ -331,6 +331,7 @@ fn main() {
                     // offline.
                     view.update(cx, |this, view_cx| {
                         this.start_background_update_check(view_cx);
+                        this.spawn_update_scheduler(view_cx);
                     });
                     view
                 },

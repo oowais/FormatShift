@@ -13,6 +13,7 @@ use formatshift_core::update::{self, UpdateInfo};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Appcast feed. Served from a fixed rolling `appcast` release that the
 /// Windows release workflow overwrites on every tag — NOT from
@@ -31,6 +32,10 @@ pub const UPDATE_PUBLIC_KEY: &str = "IuXsNYfy7IwjaVetBwt+H6wT9LZHYOd8c4g6LvDmqRQ
 
 /// Running app version, used for update comparison.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Interval between periodic update checks while the app stays open.
+/// Startup and manual checks are independent of this.
+pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Directory downloaded packages are staged in before install.
 fn staging_dir() -> PathBuf {
@@ -89,6 +94,21 @@ impl AppModel {
         self.update_task.is_some()
     }
 
+    /// Whether a periodic check should run now: no task in flight, no
+    /// active jobs (repo rule), no update flow in progress, and the last
+    /// check attempt is older than `interval` (or never happened).
+    pub fn update_check_due(&self, interval: Duration) -> bool {
+        if self.update_task.is_some() || self.has_active_jobs() {
+            return false;
+        }
+        if !matches!(self.update_state, UpdateState::Idle | UpdateState::UpToDate) {
+            return false;
+        }
+        self.last_update_check
+            .map(|at| at.elapsed() >= interval)
+            .unwrap_or(true)
+    }
+
     /// Start a background appcast check; returns immediately and never
     /// blocks startup. Automatic checks stay silent when no update is
     /// found; manual ones report `UpToDate`. No-op while a conversion
@@ -98,6 +118,7 @@ impl AppModel {
         if self.update_task.is_some() || self.has_active_jobs() {
             return;
         }
+        self.last_update_check = Some(Instant::now());
         self.update_state = UpdateState::Checking { manual };
         let result: Arc<Mutex<Option<Result<UpdateTaskResult>>>> = Arc::new(Mutex::new(None));
         let result2 = Arc::clone(&result);
@@ -529,6 +550,40 @@ mod tests {
         model.check_for_updates(true);
         // State untouched: no second task replaced the running one.
         assert_eq!(model.update_state(), &UpdateState::Idle);
+    }
+
+    #[test]
+    fn periodic_check_due_respects_interval_state_and_jobs() {
+        let interval = Duration::from_secs(60);
+
+        // Never checked and idle: due.
+        let mut model = AppModel::new();
+        assert!(model.update_check_due(interval));
+
+        // Recent attempt: not due; older than the interval: due again.
+        model.last_update_check = Some(Instant::now());
+        assert!(!model.update_check_due(interval));
+        model.last_update_check = Some(Instant::now() - Duration::from_secs(120));
+        assert!(model.update_check_due(interval));
+
+        // An update flow in progress suppresses periodic checks.
+        model.update_state = UpdateState::Available(info("0.2.0"));
+        assert!(!model.update_check_due(interval));
+
+        // Active jobs suppress periodic checks (repo rule).
+        let mut busy = model_with_running_job();
+        busy.last_update_check = Some(Instant::now() - Duration::from_secs(120));
+        assert!(!busy.update_check_due(interval));
+
+        // A running task suppresses duplicates.
+        let mut running = AppModel::new();
+        running.update_task = Some(UpdateTask {
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(Mutex::new(0.0)),
+            result: Arc::new(Mutex::new(None)),
+            thread: None,
+        });
+        assert!(!running.update_check_due(interval));
     }
 
     #[test]

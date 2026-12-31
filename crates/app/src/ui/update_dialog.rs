@@ -9,7 +9,7 @@ use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
 use crate::ui::tooltip::tooltip;
 use crate::AppView;
-use formatshift_appmodel::update::CURRENT_VERSION;
+use formatshift_appmodel::update::{CURRENT_VERSION, UPDATE_CHECK_INTERVAL};
 use formatshift_appmodel::UpdateState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
@@ -333,6 +333,15 @@ impl AppView {
                             }),
                     ),
             )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .child(format!(
+                        "Checks at startup and every {} hours while the app is open.",
+                        UPDATE_CHECK_INTERVAL.as_secs() / 3600
+                    )),
+            )
             .child(settings_row(
                 "Current version",
                 div().text_sm().text_color(t.text_muted).child(CURRENT_VERSION),
@@ -418,6 +427,35 @@ impl AppView {
         }
         self.model.check_for_updates(false);
         self.spawn_update_poller(cx);
+    }
+
+    /// Periodic update checks while the app stays open (issue #12
+    /// follow-up): wakes every 5 minutes and starts a silent check when
+    /// the model says one is due (interval, no active jobs, no update
+    /// flow in progress). Windows only and setting-gated, re-evaluated
+    /// at each wake so the Settings toggle takes effect live. Started
+    /// once from main; exits when the view is gone.
+    pub(crate) fn spawn_update_scheduler(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(300))
+                .await;
+            let alive = this
+                .update(cx, |view, cx| {
+                    if view.auto_check_updates
+                        && cfg!(windows)
+                        && view.model.update_check_due(UPDATE_CHECK_INTERVAL)
+                    {
+                        view.model.check_for_updates(false);
+                        view.spawn_update_poller(cx);
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Launch the verified installer and quit so it can replace the app

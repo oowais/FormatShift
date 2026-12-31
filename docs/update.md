@@ -6,7 +6,10 @@ ZIP update manually (see "Recovery and manual updates" below).
 ## What the user sees
 
 - On startup (Windows only, enabled by default) the app checks for
-  updates silently in the background; startup is never blocked.
+  updates silently in the background; startup is never blocked. While
+  the app stays open it re-checks every 6 hours (`UPDATE_CHECK_INTERVAL`
+  in `crates/appmodel/src/update.rs`), and only when no update flow is
+  in progress and no conversion is running.
 - When a newer version exists, a **chip** appears in the sidebar footer
   ("Update 0.2.0"). Clicking it opens the update dialog: version,
   release-notes link, **Later** / **Download**.
@@ -104,7 +107,7 @@ will see the chip on their next startup.
 ## Privacy
 
 The only network activity is the optional update check: one GET of the
-appcast (startup or manual) and, after the user presses Download, one
+appcast (startup, periodic, or manual) and, after the user presses Download, one
 GET of the installer — both to `github.com`, with a plain
 `FormatShift-update-check` / `FormatShift-update-download` User-Agent.
 No telemetry, no accounts, no analytics, no crash reporting. Conversion

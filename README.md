@@ -48,6 +48,15 @@ Print the full tool tree (console stub, pre-Phase-6 behavior):
 cargo run -p formatshift-app -- --tools
 ```
 
+## Updates
+
+Installed Windows builds check GitHub Releases for updates in the
+background (disable-able in Settings) and show a small chip when a new
+version exists; downloads are Ed25519-verified against a key pinned in
+the app before install-on-restart, and never run during active
+conversions. Portable ZIP and Linux builds update manually. No
+telemetry — see [docs/update.md](docs/update.md).
+
 ## Repository layout
 
 ```

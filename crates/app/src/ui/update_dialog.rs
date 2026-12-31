@@ -90,6 +90,7 @@ impl AppView {
                 card = card.child(muted(t, "Checking for updates…"));
             }
             UpdateState::Available(info) | UpdateState::Later(info) => {
+                let jobs_active = self.model.has_active_jobs();
                 card = card
                     .child(div().text_sm().child(format!(
                         "FormatShift {} is available — you have {CURRENT_VERSION}.",
@@ -99,6 +100,12 @@ impl AppView {
                         t,
                         "The download is verified against a public key pinned in the app before installation.",
                     ))
+                    .when(jobs_active, |c| {
+                        c.child(muted(
+                            t,
+                            "Available once the running conversions finish — updates never interrupt a job.",
+                        ))
+                    })
                     .child(link_row(
                         t,
                         "update-notes-link",
@@ -120,16 +127,19 @@ impl AppView {
                                     this.update_open = false;
                                 },
                             ))
-                            .child(dialog_button(
-                                &view,
-                                "update-download",
-                                "Download",
-                                true,
-                                move |this, cx| {
-                                    this.model.download_update();
-                                    this.spawn_update_poller(cx);
-                                },
-                            )),
+                            .child(
+                                dialog_button(
+                                    &view,
+                                    "update-download",
+                                    "Download",
+                                    true,
+                                    move |this, cx| {
+                                        this.model.download_update();
+                                        this.spawn_update_poller(cx);
+                                    },
+                                )
+                                .disabled(jobs_active),
+                            ),
                     );
             }
             UpdateState::Downloading { info, progress } => {
@@ -269,7 +279,7 @@ impl AppView {
         }
         let t = theme::tokens(self.theme_mode);
         let view = cx.entity().downgrade();
-        let busy = self.model.update_busy();
+        let busy = self.model.update_busy() || self.model.has_active_jobs();
         let status_text = match self.model.update_state() {
             UpdateState::Idle => "Not checked yet".to_string(),
             UpdateState::Checking { .. } => "Checking for updates…".to_string(),

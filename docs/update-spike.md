@@ -1,8 +1,7 @@
 # Windows auto-update spike (issue #12)
 
-Status: evaluation complete, recommendation below. Implementation is
-blocked on Phase 6 (app UI) and Phase 7 (installer + release CI) — see
-"What remains" at the bottom.
+Status: evaluation complete, **implemented** (see "Outcome" at the
+bottom). The original recommendation below is kept for the record.
 
 Context: the build spec's section 10 listed auto-update servers as out of
 scope. On 2026-12-30 the maintainer overrode that for **installed Windows
@@ -97,3 +96,32 @@ feed-signing layer at that point.
 - sparkle-updater (Rust FFI crate): https://github.com/hankbao/sparkle-updater
 - Velopack: https://velopack.io · https://docs.velopack.io · https://github.com/velopack/velopack
 - MSIX: https://learn.microsoft.com/windows/msix/
+
+## Outcome (implemented 2026-12-31)
+
+The WinSparkle-FFI plan was dropped during implementation when the
+authoritative docs showed a hard constraint: **WinSparkle always shows
+its own native "update available" dialog** — even
+`win_sparkle_check_update_without_ui()` is documented as "not
+completely UI-less", and its callbacks are observational only. The
+maintainer's chosen UX (a small in-app chip, no popup) is therefore not
+achievable with WinSparkle driving the check.
+
+The maintainer chose **Option B: a custom Rust client, no WinSparkle
+DLL** — with the same standard appcast format and the same Ed25519
+scheme, so no custom protocol or cryptography is invented:
+
+- `core::update` parses the appcast, compares versions (downgrades
+  rejected), filters platforms, fetches over HTTPS only, downloads with
+  progress/cancellation, and verifies the Ed25519 enclosure signature
+  fail-closed against the pinned public key. Test vectors are
+  cross-validated against the official `winsparkle-tool`.
+- `appmodel::update` holds the state machine (chip, download, ready,
+  failed) with background tasks; the view renders the chip, update
+  dialog and settings dialog. All updater network activity is gated on
+  no active conversion jobs.
+- CI still uses the official `winsparkle-tool` (pinned, SHA256-verified)
+  to **sign** each release's installer; the private key lives only in
+  the `UPDATE_SIGNING_KEY` Actions secret. The release cross-checks the
+  signature against the app's pinned public key and aborts on mismatch.
+- User-facing documentation: `docs/update.md`.

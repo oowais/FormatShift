@@ -234,3 +234,28 @@ official GPUI 0.3.0 backend; GPUI Fast not enabled). Decisions of note:
   destination are visible but unwired (maintainer choice); real file
   picking and job submission are a separate iteration. `AppModel`
   already exposes `submit`/`set_output_dir` for that wiring.
+
+## Issue #12 — Windows updater (custom chip client)
+
+- **Custom Rust client, no WinSparkle DLL** (maintainer choice after the
+  spike): WinSparkle always shows its own native update dialog and
+  cannot be made popup-free, which conflicts with the wanted in-app
+  chip. The client speaks the *standard* Sparkle appcast format and
+  *standard* Ed25519 enclosure signatures — no custom protocol or
+  crypto; `winsparkle-tool` remains the reference implementation and
+  signs releases in CI. See `docs/update-spike.md` "Outcome".
+- **Fail-closed verification**: HTTPS-only feed/download, Ed25519
+  verified against the pinned `UPDATE_PUBLIC_KEY` before the file gets
+  its final name, length and file-name checks, downgrade and
+  wrong-platform rejection. Test vectors cross-validated with the
+  official tool.
+- **Key custody**: private key generated locally by the maintainer
+  (`packaging/generate-update-key.ps1`), stored only as the
+  `UPDATE_SIGNING_KEY` Actions secret; only the public key is committed.
+  CI aborts a release on missing secret or secret/pubkey mismatch.
+- **Job-gated network activity**: check, download and install are all
+  no-ops while a conversion job runs (repo rule); install additionally
+  requires a verified package and quits the app so the installer can
+  replace it.
+- **Windows only**; portable ZIP and Linux update manually, documented
+  in `docs/update.md`.

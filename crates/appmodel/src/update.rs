@@ -87,9 +87,11 @@ impl AppModel {
 
     /// Start a background appcast check; returns immediately and never
     /// blocks startup. Automatic checks stay silent when no update is
-    /// found; manual ones report `UpToDate`.
+    /// found; manual ones report `UpToDate`. No-op while a conversion
+    /// job is active: the repo rule permits updater network activity
+    /// only when no job is running.
     pub fn check_for_updates(&mut self, manual: bool) {
-        if self.update_task.is_some() {
+        if self.update_task.is_some() || self.has_active_jobs() {
             return;
         }
         self.update_state = UpdateState::Checking { manual };
@@ -113,9 +115,11 @@ impl AppModel {
     }
 
     /// Start downloading and verifying the offered update. Only valid
-    /// from states that hold an update; anywhere else is a no-op.
+    /// from states that hold an update; anywhere else is a no-op. Also
+    /// a no-op while a conversion job is active (repo rule: no updater
+    /// network activity during jobs).
     pub fn download_update(&mut self) {
-        if self.update_task.is_some() {
+        if self.update_task.is_some() || self.has_active_jobs() {
             return;
         }
         let Some(info) = self.pending_update_info() else {
@@ -534,5 +538,52 @@ mod tests {
         // Files written before this key existed default to enabled.
         let parsed = crate::parse_ui_prefs("theme = \"dark\"").unwrap();
         assert!(parsed.auto_check_updates);
+    }
+
+    fn model_with_running_job() -> AppModel {
+        let mut model = AppModel::new();
+        model.jobs.insert(
+            1,
+            JobView {
+                id: 1,
+                tool_id: "mov-to-mp4".into(),
+                status: JobStatus::Running,
+                progress: 0.5,
+                output: None,
+                error: None,
+            },
+        );
+        model
+    }
+
+    #[test]
+    fn no_updater_network_activity_during_active_jobs() {
+        // Repo rule: the update check must never run during an active
+        // job. Both entry points are no-ops while a job runs — and
+        // these tests stay offline precisely because the guard fires.
+        let mut model = model_with_running_job();
+        model.check_for_updates(true);
+        assert_eq!(model.update_state(), &UpdateState::Idle);
+        assert!(!model.update_busy());
+
+        model.update_state = UpdateState::Available(info("0.2.0"));
+        model.download_update();
+        assert_eq!(model.update_state(), &UpdateState::Available(info("0.2.0")));
+        assert!(!model.update_busy());
+
+        // Retry is guarded through the same entry points.
+        model.update_state = UpdateState::Failed {
+            info: Some(info("0.2.0")),
+            message: "x".into(),
+        };
+        model.retry_update();
+        assert!(!model.update_busy());
+
+        // Once the job finishes, the same calls are allowed again (the
+        // check would spawn a real task, so only assert the guard lift
+        // on the state read path).
+        model.jobs.get_mut(&1).unwrap().status = JobStatus::Done;
+        assert!(!model.has_active_jobs());
+        assert_eq!(model.pending_update_info(), Some(info("0.2.0")));
     }
 }

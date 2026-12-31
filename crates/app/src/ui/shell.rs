@@ -20,7 +20,7 @@ impl AppView {
         let t = theme::tokens(self.theme_mode);
         let inspector_open = self.model.selected_tool().is_some();
         let sidebar_w = if self.sidebar_collapsed {
-            72.
+            48.
         } else {
             self.sidebar_expanded_width
         };
@@ -39,7 +39,16 @@ impl AppView {
                     .with_state(&self.shell_state)
                     // Kit fires on_resize on mouse-up only: sync content
                     // mode and persisted widths once per completed drag.
-                    .on_resize(move |state, _window, cx| {
+                    .on_resize(move |state, window, cx| {
+                        // Below the 200px threshold the sidebar is Kit's
+                        // 48px icon rail (item 11b): snap the panel so
+                        // content and panel widths agree.
+                        let w = state.read(cx).sizes().first().copied();
+                        if w.is_some_and(|w| f32::from(w) < 200. && w != px(48.)) {
+                            state.update(cx, |state, state_cx| {
+                                state.resize_panel(0, px(48.), window, state_cx);
+                            });
+                        }
                         let sizes = state.read(cx).sizes().clone();
                         let _ = view.update(cx, |this, view_cx| {
                             this.on_shell_resized(&sizes);
@@ -49,9 +58,13 @@ impl AppView {
                     .child(
                         resizable_panel()
                             .size(px(sidebar_w))
-                            .size_range(px(72.)..px(280.))
+                            .size_range(px(48.)..px(280.))
                             .fixed()
                             .flex_none()
+                            // Sidebar-colored so the gap between Kit's
+                            // 48px rail and the panel edge stays
+                            // invisible while dragging out of the rail.
+                            .bg(t.sidebar)
                             .child(sidebar),
                     )
                     .child(

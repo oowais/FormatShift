@@ -53,12 +53,9 @@ struct AppView {
     /// UI-only palette state (issue #20 item 3); persistence lands with
     /// the interaction-contracts step.
     theme_mode: ui::theme::ThemeMode,
-    /// UI-only sidebar state (issue #20 items 3/4): collapse toggle and
-    /// keyboard navigation focus.
+    /// UI-only sidebar state (issue #20 items 3/11): collapse toggle;
+    /// keyboard navigation lives in Kit's SidebarMenu (item 11b).
     sidebar_collapsed: bool,
-    nav_focus: usize,
-    nav_focus_visible: bool,
-    nav_focus_handle: FocusHandle,
     /// UI-only panel state (issue #20 items 3/6): inspector width in px,
     /// drag-resized within 320–480 (default 400).
     inspector_width: f32,
@@ -101,7 +98,8 @@ impl AppView {
     fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
         let target = if self.sidebar_collapsed {
-            72.
+            // Kit Sidebar's collapsed icon rail width (item 11b).
+            48.
         } else {
             self.sidebar_expanded_width
         };
@@ -181,9 +179,6 @@ fn main() {
                             model: AppModel::new(),
                             theme_mode,
                             sidebar_collapsed: prefs.sidebar_collapsed,
-                            nav_focus: 0,
-                            nav_focus_visible: false,
-                            nav_focus_handle: cx.focus_handle(),
                             inspector_width: prefs.inspector_width,
                             shell_state,
                             sidebar_expanded_width: 280.,

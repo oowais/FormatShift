@@ -1,8 +1,16 @@
-//! Left sidebar (issue #20 item 4): grouped nav (Convert / Editors /
-//! Utilities), collapsible to a mark rail with tooltips, full keyboard
-//! navigation (Up/Down/Home/End move, Enter/Space activate, Ctrl+B
-//! toggles collapse), soft-blue selection with a left indicator, muted
-//! count badges, and a footer with the theme toggle + runtime status.
+//! Left sidebar (issue #20 items 4/11b): GPUI Kit `Sidebar` container
+//! with `SidebarGroup` sections and `SidebarMenu` rows. Kit provides the
+//! row rendering, the collapsed icon rail with tooltips, the count-badge
+//! suffix slot, and the keyboard contract (Up/Down/Home/End move across
+//! all menus, Enter/Space activate, one shared Tab stop). Ctrl+B stays
+//! ours: Kit's menus ignore modified keystrokes, so it bubbles up to the
+//! wrapper at the bottom of `render_sidebar`.
+//!
+//! Width and collapse stay driven by the shell's ResizablePanelGroup
+//! (item 11a). The sidebar uses a non-pixel width so Kit skips its
+//! width-animation wrapper: expanded, it fills the panel at any drag
+//! width; collapsed, it renders Kit's 48px icon rail, matching the
+//! panel's snap target.
 
 use crate::AppView;
 use crate::ui::theme;
@@ -10,9 +18,11 @@ use crate::ui::theme::{ThemeMode, ThemeTokens};
 use crate::ui::tooltip::tooltip;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, Window, div, prelude::*, px, rgba,
+use gpui::{AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, div, prelude::*, px};
+use gpui_kit::component::sidebar::{
+    Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem,
 };
+use gpui_kit::component::Icon;
 
 /// One navigable sidebar row.
 #[derive(Clone)]
@@ -48,7 +58,7 @@ fn icon(path: &str, size: f32, color: gpui::Rgba) -> impl IntoElement {
 }
 
 impl AppView {
-    /// Grouped nav model, shared by rendering and keyboard handling so
+    /// Grouped nav model, shared by rendering and intent handling so
     /// both always agree on order and count.
     pub(crate) fn nav_groups(&self) -> Vec<NavGroup> {
         let counts = self.model.category_counts();
@@ -104,13 +114,6 @@ impl AppView {
         ]
     }
 
-    fn nav_entries_flat(&self) -> Vec<NavEntry> {
-        self.nav_groups()
-            .into_iter()
-            .flat_map(|g| g.entries)
-            .collect()
-    }
-
     fn activate_nav(&mut self, kind: NavKind) {
         match kind {
             NavKind::Category(category) => self.model.set_category(category),
@@ -128,246 +131,75 @@ impl AppView {
         }
     }
 
-    /// Keyboard contract (issue #20 items 4/7): Up/Down/Home/End move the
-    /// focus row, Enter/Space activate it, Ctrl+B toggles collapse.
-    /// Unhandled keys propagate so they still reach other controls.
-    pub(crate) fn handle_nav_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = event.keystroke.key.as_str();
-        let ctrl = event.keystroke.modifiers.control;
-        let len = self.nav_entries_flat().len();
-        if len == 0 {
-            return;
-        }
-        match (ctrl, key) {
-            (true, "b") => {
-                self.toggle_sidebar(window, cx);
-            }
-            (false, "up") => {
-                self.nav_focus = self.nav_focus.saturating_sub(1);
-                self.nav_focus_visible = true;
-            }
-            (false, "down") => {
-                self.nav_focus = (self.nav_focus + 1).min(len - 1);
-                self.nav_focus_visible = true;
-            }
-            (false, "home") => {
-                self.nav_focus = 0;
-                self.nav_focus_visible = true;
-            }
-            (false, "end") => {
-                self.nav_focus = len - 1;
-                self.nav_focus_visible = true;
-            }
-            (false, "enter") | (false, "space") => {
-                if let Some(entry) = self.nav_entries_flat().get(self.nav_focus) {
-                    let kind = entry.kind;
-                    self.activate_nav(kind);
-                }
-            }
-            _ => {
-                cx.propagate();
-                return;
-            }
-        }
-        cx.notify();
-    }
-
     pub(crate) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if self.sidebar_collapsed {
-            self.render_sidebar_collapsed(cx).into_any_element()
-        } else {
-            self.render_sidebar_expanded(cx).into_any_element()
-        }
-    }
-
-    fn render_sidebar_expanded(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::tokens(self.theme_mode);
-        let groups = self.nav_groups();
-        let mut flat = 0usize;
-        let mut nav = div()
-            .id("sidebar-nav")
-            .track_focus(&self.nav_focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.handle_nav_key(event, window, cx);
-            }))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .flex_1()
-            .overflow_y_scroll()
-            .px_2()
-            .pb_2();
+        let collapsed = self.sidebar_collapsed;
+        let view = cx.entity().downgrade();
 
-        for group in &groups {
-            nav = nav.child(
-                div()
-                    .px_2()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_muted)
-                    .child(group.label.to_uppercase()),
-            );
-            for entry in &group.entries {
-                let idx = flat;
-                flat += 1;
-                nav = nav.child(self.nav_row(entry, idx, false, t, cx));
+        let mut groups = Vec::new();
+        for group in self.nav_groups() {
+            let mut items = Vec::new();
+            for entry in group.entries {
+                let kind = entry.kind;
+                let active = self.nav_entry_active(kind);
+                let click_view = view.clone();
+                let icon = Icon::default().path(entry.icon);
+                let icon = if collapsed { icon.size_5() } else { icon.size_4() };
+                let mut item = SidebarMenuItem::new(entry.label.clone())
+                    .id(entry.id.clone())
+                    .icon(icon)
+                    .active(active)
+                    // Kit item handlers are plain closures, not view
+                    // listeners, so the view is captured weakly.
+                    .on_click(move |_, _, cx| {
+                        let _ = click_view.update(cx, |this, view_cx| {
+                            this.activate_nav(kind);
+                            view_cx.notify();
+                        });
+                    });
+                if let Some(count) = entry.count {
+                    // Suffix slot: Kit hides it while collapsed.
+                    item = item.suffix(move |_, _| {
+                        div()
+                            .px_2()
+                            .rounded_md()
+                            .bg(t.surface_hover)
+                            .text_xs()
+                            .text_color(t.text_muted)
+                            .child(format!("{count}"))
+                    });
+                }
+                items.push(item);
             }
+            groups.push(SidebarGroup::new(group.label).child(SidebarMenu::new().children(items)));
         }
 
-        // Issue #20 item 11: the shell's ResizablePanelGroup owns the
-        // width; the sidebar fills its panel and clips during drags.
-        // Kit's resize handle paints the divider, so no inner border here.
-        div()
-            .flex()
-            .flex_col()
+        let sidebar = Sidebar::new("nav")
             .w_full()
-            .h_full()
-            .overflow_hidden()
-            .bg(t.sidebar)
-            .child(self.sidebar_header(false, t, cx))
-            .child(nav)
-            .child(self.runtime_status_row(false, t, cx))
-            .child(self.sidebar_footer(false, t, cx))
-    }
-
-    fn render_sidebar_collapsed(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme::tokens(self.theme_mode);
-        let groups = self.nav_groups();
-        let mut flat = 0usize;
-        let mut nav = div()
-            .id("sidebar-nav")
-            .track_focus(&self.nav_focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.handle_nav_key(event, window, cx);
-            }))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .flex_1()
-            .overflow_y_scroll()
-            .px_2()
-            .pb_2();
-
-        for group in &groups {
-            nav = nav.child(div().h(px(1.)).w_full().my_2().bg(t.border));
-            for entry in &group.entries {
-                let idx = flat;
-                flat += 1;
-                nav = nav.child(self.nav_row(entry, idx, true, t, cx));
-            }
-        }
+            .collapsible(SidebarCollapsible::Icon)
+            .collapsed(collapsed)
+            .header(self.sidebar_header(collapsed, t, cx))
+            .footer(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .child(self.runtime_status_row(collapsed, t, cx))
+                    .child(self.sidebar_footer(collapsed, t, cx)),
+            )
+            .children(groups);
 
         div()
-            .flex()
-            .flex_col()
-            .items_center()
+            .id("sidebar-root")
             .w_full()
             .h_full()
-            .overflow_hidden()
-            .bg(t.sidebar)
-            .child(self.sidebar_header(true, t, cx))
-            .child(nav)
-            .child(self.runtime_status_row(true, t, cx))
-            .child(self.sidebar_footer(true, t, cx))
-    }
-
-    /// One nav row; `collapsed` switches between the full row (indicator,
-    /// label, count badge) and the rail mark (short label + tooltip).
-    fn nav_row(
-        &mut self,
-        entry: &NavEntry,
-        flat_idx: usize,
-        collapsed: bool,
-        t: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let active = self.nav_entry_active(entry.kind);
-        let focused = self.nav_focus_visible && self.nav_focus == flat_idx;
-        let kind = entry.kind;
-        let handle = self.nav_focus_handle.clone();
-        let row = div()
-            .id(entry.id.clone())
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full()
-            .px_2()
-            .py_2()
-            .rounded_md()
-            .cursor_pointer()
-            .border_1()
-            .border_color(if focused {
-                t.focus_ring
-            } else {
-                rgba(0x00000000)
-            })
-            .when(active, |d| d.bg(t.selection_soft))
-            .when(!active, |d| d.hover(|s| s.bg(t.surface_hover)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.nav_focus = flat_idx;
-                this.nav_focus_visible = false;
-                this.activate_nav(kind);
-                window.focus(&handle, cx);
-                cx.notify();
-            }));
-
-        if collapsed {
-            let text = match entry.count {
-                Some(n) => format!("{} ({n})", entry.label),
-                None => entry.label.clone(),
-            };
-            row.child(
-                div().w_full().flex().justify_center().child(icon(
-                    entry.icon,
-                    20.,
-                    if active { t.selection_text } else { t.text_muted },
-                )),
-            )
-            .tooltip(tooltip(text, t))
-        } else {
-            row.child(
-                div()
-                    .w(px(3.))
-                    .h(px(16.))
-                    .rounded_full()
-                    .bg(if active { t.primary } else { rgba(0x00000000) }),
-            )
-            .child(icon(
-                entry.icon,
-                16.,
-                if active { t.selection_text } else { t.text_muted },
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(if active {
-                        t.selection_text
-                    } else {
-                        t.text_muted
-                    })
-                    .child(entry.label.clone()),
-            )
-            .when_some(entry.count, |d, n| {
-                d.child(
-                    div()
-                        .px_2()
-                        .rounded_md()
-                        .bg(t.surface_hover)
-                        .text_xs()
-                        .text_color(t.text_muted)
-                        .child(format!("{n}")),
-                )
-            })
-        }
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.control && event.keystroke.key.as_str() == "b" {
+                    this.toggle_sidebar(window, cx);
+                }
+            }))
+            .child(sidebar)
+            .into_any_element()
     }
 
     fn sidebar_header(
@@ -416,6 +248,7 @@ impl AppView {
                 .flex_col()
                 .items_center()
                 .gap_2()
+                .w_full()
                 .px_2()
                 .py_3()
                 .child(mark)
@@ -425,6 +258,7 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap_2()
+                .w_full()
                 .px_2()
                 .py_3()
                 .child(mark)

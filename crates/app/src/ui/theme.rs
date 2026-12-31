@@ -150,7 +150,9 @@ pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui::App) {
         c.selection = t.selection_soft.into();
         c.sidebar = t.sidebar.into();
         c.sidebar_foreground = t.text.into();
-        c.sidebar_border = t.border.into();
+        // The shell's resize handle paints the divider; Kit Sidebar's
+        // own right border would double it.
+        c.sidebar_border = gpui::Hsla::transparent_black();
         c.sidebar_accent = t.selection_soft.into();
         c.sidebar_accent_foreground = t.selection_text.into();
         c.sidebar_primary = t.primary.into();

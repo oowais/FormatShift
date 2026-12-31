@@ -62,4 +62,8 @@ Name: "{autoprograms}\FormatShift"; Filename: "{app}\formatshift.exe"
 Name: "{autodesktop}\FormatShift"; Filename: "{app}\formatshift.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\formatshift.exe"; Description: "Launch FormatShift"; Flags: postinstall nowait skipifsilent
+; No skipifsilent on purpose: the built-in updater launches this installer
+; with /SILENT (issue #12) and expects the app to relaunch when the update
+; finishes ("Install & Restart"). Interactive installs still get the
+; "Launch FormatShift" checkbox as usual.
+Filename: "{app}\formatshift.exe"; Description: "Launch FormatShift"; Flags: postinstall nowait

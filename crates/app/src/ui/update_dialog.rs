@@ -194,7 +194,7 @@ impl AppView {
                                 dialog_button(
                                     &view,
                                     "update-install",
-                                    "Install on restart",
+                                    "Install & Restart",
                                     true,
                                     |this, cx| this.install_update_and_quit(cx),
                                 )

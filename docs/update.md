@@ -12,8 +12,10 @@ ZIP update manually (see "Recovery and manual updates" below).
   release-notes link, **Later** / **Download**.
 - The download runs in the background with cancellable progress. The
   package is verified before it is accepted (below); then the dialog
-  offers **Install on restart**, which launches the installer and quits
-  the app so the installer can replace it.
+  offers **Install & Restart**, which launches the installer and quits
+  the app so the installer can replace it. The installer relaunches
+  FormatShift when it finishes — including in the silent mode the
+  updater uses (the Inno script deliberately omits `skipifsilent`).
 - **Install, download and check are all disabled while a conversion job
   is running** — updates never interrupt active jobs (repo rule).
 - Any failure keeps the current version fully working and offers

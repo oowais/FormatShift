@@ -182,3 +182,17 @@ jobs:
         with:
           files: packaging/out/*
           body_path: packaging/out/CHANGELOG.md
+
+      # Roll the stable feed forward ONLY after the versioned release is
+      # fully published, so the enclosure URL never 404s. The fixed
+      # `appcast` release (created once, overwritten here with --clobber)
+      # replaces releases/latest, which raced with the AppImage workflow
+      # and 404'd the feed on v0.1.6. Fails loudly if the release is
+      # missing — fail-closed, never silently skip the feed update.
+      - name: Update rolling appcast feed
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload appcast packaging/out/appcast.xml --clobber --repo ${{ github.repository }}

@@ -24,9 +24,15 @@ ZIP update manually (see "Recovery and manual updates" below).
 ## Security model
 
 - **Feed**: HTTPS only — plain-HTTP feed or download URLs are refused.
-  The feed is the `appcast.xml` release asset, served at
-  `https://github.com/oowais/FormatShift/releases/latest/download/appcast.xml`;
-  responses are capped at 4 MiB.
+  The feed is the `appcast.xml` asset of a fixed rolling `appcast`
+  release, served at
+  `https://github.com/oowais/FormatShift/releases/download/appcast/appcast.xml`;
+  responses are capped at 4 MiB. The rolling release (not
+  `releases/latest`) is deliberate: `latest` 404'd the feed whenever the
+  AppImage workflow published a release before the Windows workflow had
+  uploaded its appcast (found on v0.1.6). The Windows workflow rolls the
+  feed forward only after the versioned release is fully published, so
+  the enclosure URL never 404s either.
 - **Package**: every installer carries an **Ed25519 signature**
   (`sparkle:edSignature`, base64, over the installer bytes) in the
   standard Sparkle/WinSparkle appcast format. The app verifies it
@@ -84,6 +90,10 @@ version):
      `sparkle:os="windows-x64"`, installer arguments
      `/SILENT /SP- /NOICONS`, `sparkle:edSignature`).
 3. Publishes everything, including `appcast.xml`, as release assets.
+4. **Update rolling appcast feed** (tag only): `gh release upload
+   appcast appcast.xml --clobber` — overwrites the rolling feed only
+   now that the versioned release (and its installer) exists. Fails
+   loudly if the rolling release is missing.
 
 To cut an update release: bump the workspace version, commit, tag
 `v<version>`, push the tag. The previously released version's users

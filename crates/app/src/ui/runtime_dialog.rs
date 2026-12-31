@@ -157,6 +157,7 @@ impl AppView {
             div()
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(t.scrim)
                 .flex()
                 .items_center()

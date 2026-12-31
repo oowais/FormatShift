@@ -167,28 +167,8 @@ jobs:
           }
 
           $length = (Get-Item $setup).Length
-          $url = "https://github.com/oowais/FormatShift/releases/download/v$version/FormatShift-$version-Setup.exe"
-          $notes = "https://github.com/oowais/FormatShift/releases/tag/v$version"
-          $pubDate = (Get-Date).ToUniversalTime().ToString('R')
-          $appcast = @"
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>FormatShift appcast</title>
-    <description>FormatShift Windows updates</description>
-    <language>en</language>
-    <item>
-      <title>FormatShift $version</title>
-      <sparkle:version>$version</sparkle:version>
-      <sparkle:releaseNotesLink>$notes</sparkle:releaseNotesLink>
-      <pubDate>$pubDate</pubDate>
-      <enclosure url="$url" length="$length" type="application/octet-stream" sparkle:os="windows-x64" sparkle:installerArguments="/SILENT /SP- /NOICONS" sparkle:edSignature="$sig" />
-    </item>
-  </channel>
-</rss>
-"@
-          # Pure ASCII content: no BOM, no encoding surprises for the parser.
-          Set-Content -Path "packaging\out\appcast.xml" -Value $appcast -Encoding ascii
+          & packaging\new-appcast.ps1 -Version $version -SetupPath $setup -Signature $sig -OutFile packaging\out\appcast.xml
+          if (-not $?) { throw "appcast generation failed" }
           Write-Host "appcast.xml written for v$version ($length bytes, signature verified)"
 
       - uses: actions/upload-artifact@v4

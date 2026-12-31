@@ -23,31 +23,15 @@ use gpui::{
     WindowOptions, prelude::*, px, size,
 };
 use gpui_kit::component::command::CommandState;
+use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
 use gpui_kit::component::resizable::ResizableState;
+use gpui_kit::component::searchable_list::SearchableVec;
 
-/// State of one convert-picker combobox (maintainer request: cascading
-/// from→to dropdowns above the tool grid). UI-only state (issue #20
-/// item 3); the text field is keystroke-driven (key_char), so no text
-/// editing beyond append/backspace — format names are short ASCII.
-pub(crate) struct ComboboxState {
-    pub query: String,
-    pub open: bool,
-    pub highlight: usize,
-    pub selected: Option<String>,
-    pub handle: FocusHandle,
-}
-
-impl ComboboxState {
-    fn new(handle: FocusHandle) -> Self {
-        Self {
-            query: String::new(),
-            open: false,
-            highlight: 0,
-            selected: None,
-            handle,
-        }
-    }
-}
+/// Convert picker state (issue #20 item 12b): Kit Combobox over the
+/// registry's format lists. UI-only state; the cascade and tool
+/// selection live in the window subscriptions in `main`.
+pub(crate) type PickerState = ComboboxState<SearchableVec<String>>;
+pub(crate) type PickerEvent = ComboboxEvent<SearchableVec<String>>;
 
 struct AppView {
     model: AppModel,
@@ -71,9 +55,10 @@ struct AppView {
     command_open: bool,
     /// Focus return target for when the palette closes.
     shell_focus: FocusHandle,
-    /// Convert picker comboboxes (from = input format, to = output).
-    picker_from: ComboboxState,
-    picker_to: ComboboxState,
+    /// Convert picker (issue #20 item 12b): Kit Combobox entities —
+    /// from = input format, to = output valid for the from selection.
+    picker_from: Entity<PickerState>,
+    picker_to: Entity<PickerState>,
 }
 
 impl Render for AppView {
@@ -144,6 +129,65 @@ impl AppView {
         }
     }
 
+    /// Picker cascade (issue #20 item 12b): a From selection change
+    /// rebuilds the To items from the registry and resets To. Only
+    /// Change events count — Confirm (popover close) must not wipe a
+    /// To selection the user already made.
+    fn on_picker_from_event(
+        &mut self,
+        event: &PickerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let PickerEvent::Change(_) = event else {
+            return;
+        };
+        let from = self.picker_from.read(cx).selected_value();
+        let mut items: Vec<String> = from
+            .as_deref()
+            .map(|input| {
+                formatshift_appmodel::converter_outputs(input)
+                    .iter()
+                    .map(|(output, _)| output.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // converter_outputs is sorted by output: dedup consecutive.
+        items.dedup();
+        self.picker_to.update(cx, |state, state_cx| {
+            state.set_items(SearchableVec::new(items), window, state_cx);
+            state.clear_selection(state_cx);
+        });
+        cx.notify();
+    }
+
+    /// Picker tool selection (issue #20 item 12b): a To selection picks
+    /// the first registry tool for the (input, output) pair, matching
+    /// the old picker's dedup, and opens the inspector.
+    fn on_picker_to_event(
+        &mut self,
+        event: &PickerEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let PickerEvent::Change(_) = event else {
+            return;
+        };
+        let from = self.picker_from.read(cx).selected_value();
+        let to = self.picker_to.read(cx).selected_value();
+        if let (Some(input), Some(output)) = (from, to) {
+            let tool_id = formatshift_appmodel::converter_outputs(&input)
+                .iter()
+                .find(|(o, _)| *o == output)
+                .map(|(_, id)| *id);
+            if let Some(id) = tool_id {
+                self.model.set_category(None);
+                self.model.select_tool(Some(id));
+            }
+        }
+        cx.notify();
+    }
+
     /// Drag-end sync from the shell (issue #20 item 11). Kit fires
     /// `on_resize` on mouse-up only, so prefs are written once per drag:
     /// below 200px the sidebar switches to icon mode, and the inspector
@@ -207,7 +251,25 @@ fn main() {
                     // is a view-level entity; CommandState::new needs the
                     // window for its query input.
                     let command_state = cx.new(|cx| CommandState::new(window, cx));
-                    cx.new(|cx| {
+                    // Issue #20 item 12b: Kit Combobox picker. From holds
+                    // the registry's converter input formats; To starts
+                    // empty until a From is chosen (cascade below).
+                    let from_items: Vec<String> = formatshift_appmodel::converter_input_formats()
+                        .iter()
+                        .map(|f| f.to_string())
+                        .collect();
+                    let picker_from = cx.new(|cx| {
+                        ComboboxState::new(SearchableVec::new(from_items), vec![], window, cx)
+                    });
+                    let picker_to = cx.new(|cx| {
+                        ComboboxState::new(
+                            SearchableVec::new(Vec::<String>::new()),
+                            vec![],
+                            window,
+                            cx,
+                        )
+                    });
+                    let view = cx.new(|cx| {
                         // Issue #20 item 11: panel widths live in Kit's
                         // ResizableState; observing it re-renders the view
                         // while a divider is dragged.
@@ -223,10 +285,28 @@ fn main() {
                             command_state,
                             command_open: false,
                             shell_focus: cx.focus_handle(),
-                            picker_from: ComboboxState::new(cx.focus_handle()),
-                            picker_to: ComboboxState::new(cx.focus_handle()),
+                            picker_from,
+                            picker_to,
                         }
-                    })
+                    });
+                    // The cascade and tool selection need the window, so
+                    // they subscribe_in from here rather than inside the
+                    // view constructor.
+                    view.update(cx, |this, view_cx| {
+                        let from = this.picker_from.clone();
+                        view_cx
+                            .subscribe_in(&from, window, |this, _, event, window, cx| {
+                                this.on_picker_from_event(event, window, cx);
+                            })
+                            .detach();
+                        let to = this.picker_to.clone();
+                        view_cx
+                            .subscribe_in(&to, window, |this, _, event, window, cx| {
+                                this.on_picker_to_event(event, window, cx);
+                            })
+                            .detach();
+                    });
+                    view
                 },
             )
             .detach_and_log_err(cx);

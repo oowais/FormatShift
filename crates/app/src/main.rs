@@ -29,7 +29,7 @@ use gpui_kit::component::searchable_list::SearchableVec;
 
 /// Convert picker state (issue #20 item 12b): Kit Combobox over the
 /// registry's format lists. UI-only state; the cascade and tool
-/// selection live in the window subscriptions in `main`.
+/// selection live in the `AppView::new` subscriptions.
 pub(crate) type PickerState = ComboboxState<SearchableVec<String>>;
 pub(crate) type PickerEvent = ComboboxEvent<SearchableVec<String>>;
 
@@ -70,6 +70,63 @@ impl Render for AppView {
 }
 
 impl AppView {
+    /// Construct the view and its UI-only entities (issue #20 item 13):
+    /// extracted from `main` so headless tests build the same view.
+    /// Kit state constructors and the picker subscriptions need the
+    /// window, hence the parameter.
+    fn new(
+        prefs: formatshift_appmodel::UiPrefs,
+        theme_mode: ui::theme::ThemeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Issue #20 item 12: the palette's interaction state is a
+        // view-level entity; CommandState::new needs the window for
+        // its query input.
+        let command_state = cx.new(|cx| CommandState::new(window, cx));
+        // Issue #20 item 12b: Kit Combobox picker. From holds the
+        // registry's converter input formats; To starts empty until a
+        // From is chosen (cascade below).
+        let from_items: Vec<String> = formatshift_appmodel::converter_input_formats()
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+        let picker_from =
+            cx.new(|cx| ComboboxState::new(SearchableVec::new(from_items), vec![], window, cx));
+        let picker_to = cx.new(|cx| {
+            ComboboxState::new(SearchableVec::new(Vec::<String>::new()), vec![], window, cx)
+        });
+        // Issue #20 item 11: panel widths live in Kit's ResizableState;
+        // observing it re-renders the view while a divider is dragged.
+        let shell_state = cx.new(|_| ResizableState::default());
+        cx.observe(&shell_state, |_, _, cx| cx.notify()).detach();
+        // The cascade and tool selection need the window, hence
+        // subscribe_in rather than plain subscribe.
+        let from = picker_from.clone();
+        cx.subscribe_in(&from, window, |this, _, event, window, cx| {
+            this.on_picker_from_event(event, window, cx);
+        })
+        .detach();
+        let to = picker_to.clone();
+        cx.subscribe_in(&to, window, |this, _, event, window, cx| {
+            this.on_picker_to_event(event, window, cx);
+        })
+        .detach();
+        AppView {
+            model: AppModel::new(),
+            theme_mode,
+            sidebar_collapsed: prefs.sidebar_collapsed,
+            inspector_width: prefs.inspector_width,
+            shell_state,
+            sidebar_expanded_width: 280.,
+            command_state,
+            command_open: false,
+            shell_focus: cx.focus_handle(),
+            picker_from,
+            picker_to,
+        }
+    }
+
     /// Persist UI-only prefs (issue #20 item 7). Best-effort: a failed
     /// save only means prefs don't survive the restart.
     fn persist_ui_prefs(&self) {
@@ -246,68 +303,7 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                move |window, cx| {
-                    // Issue #20 item 12: the palette's interaction state
-                    // is a view-level entity; CommandState::new needs the
-                    // window for its query input.
-                    let command_state = cx.new(|cx| CommandState::new(window, cx));
-                    // Issue #20 item 12b: Kit Combobox picker. From holds
-                    // the registry's converter input formats; To starts
-                    // empty until a From is chosen (cascade below).
-                    let from_items: Vec<String> = formatshift_appmodel::converter_input_formats()
-                        .iter()
-                        .map(|f| f.to_string())
-                        .collect();
-                    let picker_from = cx.new(|cx| {
-                        ComboboxState::new(SearchableVec::new(from_items), vec![], window, cx)
-                    });
-                    let picker_to = cx.new(|cx| {
-                        ComboboxState::new(
-                            SearchableVec::new(Vec::<String>::new()),
-                            vec![],
-                            window,
-                            cx,
-                        )
-                    });
-                    let view = cx.new(|cx| {
-                        // Issue #20 item 11: panel widths live in Kit's
-                        // ResizableState; observing it re-renders the view
-                        // while a divider is dragged.
-                        let shell_state = cx.new(|_| ResizableState::default());
-                        cx.observe(&shell_state, |_, _, cx| cx.notify()).detach();
-                        AppView {
-                            model: AppModel::new(),
-                            theme_mode,
-                            sidebar_collapsed: prefs.sidebar_collapsed,
-                            inspector_width: prefs.inspector_width,
-                            shell_state,
-                            sidebar_expanded_width: 280.,
-                            command_state,
-                            command_open: false,
-                            shell_focus: cx.focus_handle(),
-                            picker_from,
-                            picker_to,
-                        }
-                    });
-                    // The cascade and tool selection need the window, so
-                    // they subscribe_in from here rather than inside the
-                    // view constructor.
-                    view.update(cx, |this, view_cx| {
-                        let from = this.picker_from.clone();
-                        view_cx
-                            .subscribe_in(&from, window, |this, _, event, window, cx| {
-                                this.on_picker_from_event(event, window, cx);
-                            })
-                            .detach();
-                        let to = this.picker_to.clone();
-                        view_cx
-                            .subscribe_in(&to, window, |this, _, event, window, cx| {
-                                this.on_picker_to_event(event, window, cx);
-                            })
-                            .detach();
-                    });
-                    view
-                },
+                move |window, cx| cx.new(|cx| AppView::new(prefs, theme_mode, window, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);
@@ -332,5 +328,121 @@ fn print_tool_tree() {
             );
         }
         println!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formatshift_appmodel::UiPrefs;
+    use gpui::{Hsla, TestAppContext, VisualTestContext};
+    use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
+    use gpui_kit::component::IndexPath;
+
+    fn test_view(cx: &mut TestAppContext) -> (Entity<AppView>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            ui::theme::apply_kit_theme(ui::theme::ThemeMode::Dark, cx);
+        });
+        cx.add_window_view(|window, cx| {
+            AppView::new(UiPrefs::default(), ui::theme::ThemeMode::Dark, window, cx)
+        })
+    }
+
+    /// Issue #20 item 13: the picker cascade and tool selection work
+    /// headlessly — a From change rebuilds the To items, and a To
+    /// change selects the registry tool for the (input, output) pair.
+    #[gpui::test]
+    fn picker_cascade_selects_tool(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                let first = IndexPath {
+                    section: 0,
+                    row: 0,
+                    column: 0,
+                };
+                let picked = this
+                    .picker_from
+                    .update(view_cx, |state, scx| state.add_selected_index(first, scx));
+                assert!(picked, "From row 0 exists");
+                let input = this
+                    .picker_from
+                    .read(view_cx)
+                    .selected_value()
+                    .expect("From selected");
+                // Fire the same handler the subscription calls (the
+                // subscription may also fire on its own; both are
+                // idempotent).
+                this.on_picker_from_event(
+                    &PickerEvent::Change(vec![input.clone()]),
+                    window,
+                    view_cx,
+                );
+                let picked = this
+                    .picker_to
+                    .update(view_cx, |state, scx| state.add_selected_index(first, scx));
+                assert!(picked, "To row 0 exists after the cascade");
+                let output = this
+                    .picker_to
+                    .read(view_cx)
+                    .selected_value()
+                    .expect("To selected");
+                this.on_picker_to_event(
+                    &PickerEvent::Change(vec![output.clone()]),
+                    window,
+                    view_cx,
+                );
+                let expected = formatshift_appmodel::converter_outputs(&input)
+                    .iter()
+                    .find(|(o, _)| *o == output)
+                    .map(|(_, id)| *id)
+                    .expect("pair has a tool");
+                assert_eq!(this.model.selected_tool().map(|t| t.id), Some(expected));
+                assert_eq!(this.model.category(), None);
+            });
+        });
+    }
+
+    /// Issue #20 item 13: the Kit global theme follows our palette in
+    /// both modes — mode flag plus the mapped background/sidebar/
+    /// primary roles.
+    #[gpui::test]
+    fn kit_theme_follows_our_palette(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for mode in [ui::theme::ThemeMode::Dark, ui::theme::ThemeMode::Light] {
+                ui::theme::apply_kit_theme(mode, cx);
+                let theme = Theme::global(cx);
+                let expected_mode = match mode {
+                    ui::theme::ThemeMode::Dark => KitMode::Dark,
+                    ui::theme::ThemeMode::Light => KitMode::Light,
+                };
+                assert_eq!(theme.mode, expected_mode);
+                let tokens = ui::theme::tokens(mode);
+                assert_eq!(theme.colors.background, Hsla::from(tokens.bg));
+                assert_eq!(theme.colors.sidebar, Hsla::from(tokens.sidebar));
+                assert_eq!(theme.colors.primary, Hsla::from(tokens.primary));
+            }
+        });
+    }
+
+    /// Issue #20 item 13: opening the palette clears a dirty query;
+    /// closing flips the open flag back.
+    #[gpui::test]
+    fn command_palette_open_clears_query(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.command_state.update(view_cx, |state, scx| {
+                    state.set_query("mp4", window, scx);
+                });
+                this.open_command_palette(window, view_cx);
+                assert!(this.command_open);
+                assert_eq!(this.command_state.read(view_cx).query(view_cx).as_str(), "");
+                this.close_command_palette(window, view_cx);
+                assert!(!this.command_open);
+            });
+        });
     }
 }

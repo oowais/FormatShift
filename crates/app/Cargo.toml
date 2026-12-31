@@ -22,3 +22,8 @@ gpui_platform = "=0.3.0"
 # (official GPUI 0.3.0 backend — NOT GPUI Fast). Evaluation only; the
 # migration steps decide whether it stays.
 gpui-kit = "=1.2.0"
+
+[dev-dependencies]
+# Issue #20 item 13: headless component tests. Feature-unified only for
+# test builds; release builds keep the default feature set above.
+gpui-kit = { version = "=1.2.0", features = ["test-support"] }

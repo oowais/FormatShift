@@ -297,6 +297,11 @@ impl AppModel {
             [one] => engine.submit(tool.id, one, options, output_dir.as_deref())?,
             many => engine.submit_multi(tool.id, many, options, output_dir.as_deref())?,
         };
+        // Issue #28: a started conversion stops any in-flight updater
+        // task — the repo rule forbids updater network activity during
+        // an active job (the reverse transition of the entry guards in
+        // check_for_updates/download_update).
+        self.cancel_update();
         self.jobs.insert(
             id,
             JobView {

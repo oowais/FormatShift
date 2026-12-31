@@ -120,19 +120,32 @@ impl AppModel {
         }
         self.last_update_check = Some(Instant::now());
         self.update_state = UpdateState::Checking { manual };
+        let cancel = Arc::new(AtomicBool::new(false));
         let result: Arc<Mutex<Option<Result<UpdateTaskResult>>>> = Arc::new(Mutex::new(None));
-        let result2 = Arc::clone(&result);
+        let (cancel2, result2) = (Arc::clone(&cancel), Arc::clone(&result));
         let thread = std::thread::spawn(move || {
+            // Issue #28: honor cancellation — a conversion may start
+            // while the fetch is in flight; its result must then be
+            // discarded instead of applied.
+            if cancel2.load(Ordering::SeqCst) {
+                *lock_recover(&result2) = Some(Err(Error::Cancelled));
+                return;
+            }
             let res = update::fetch_appcast(APPCAST_URL)
                 .and_then(|xml| update::parse_appcast(&xml))
                 .map(|items| UpdateTaskResult::Checked {
                     manual,
                     found: update::select_update(&items, CURRENT_VERSION).cloned(),
                 });
+            let res = if cancel2.load(Ordering::SeqCst) {
+                Err(Error::Cancelled)
+            } else {
+                res
+            };
             *lock_recover(&result2) = Some(res);
         });
         self.update_task = Some(UpdateTask {
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel,
             progress: Arc::new(Mutex::new(0.0)),
             result,
             thread: Some(thread),
@@ -324,6 +337,42 @@ impl AppModel {
 mod tests {
     use super::*;
     use crate::JobView;
+    use formatshift_core::engine::Engine;
+
+    #[test]
+    fn submit_cancels_in_flight_update_task() {
+        let mut model = AppModel::new();
+        // Fake an in-flight check task (tests never spawn the real
+        // network task).
+        model.update_task = Some(UpdateTask {
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(Mutex::new(0.0)),
+            result: Arc::new(Mutex::new(None)),
+            thread: None,
+        });
+        model.update_state = UpdateState::Checking { manual: false };
+
+        model.select_tool(Some("mp4-to-gif"));
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-update-cancel-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"x").unwrap();
+        model.set_input_files(vec![input]);
+
+        let (engine, _rx) = Engine::new(1);
+        model.submit_staged(&engine).expect("submit succeeds");
+        let task = model.update_task.as_ref().expect("task still tracked");
+        assert!(
+            task.cancel.load(Ordering::SeqCst),
+            "issue #28: starting a conversion cancels the updater task"
+        );
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn info(version: &str) -> UpdateInfo {
         UpdateInfo {

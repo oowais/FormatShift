@@ -8,9 +8,9 @@
 
 use crate::AppView;
 use crate::ui::theme;
-use crate::ui::theme::ThemeTokens;
 use formatshift_appmodel::{DialogPhase, RuntimeKind};
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, WeakEntity, div, prelude::*, px};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use std::time::Duration;
 
 impl AppView {
@@ -23,6 +23,7 @@ impl AppView {
         let kind = self.model.runtime_dialog()?;
         let phase = self.model.dialog_phase()?;
         let t = theme::tokens(self.theme_mode);
+        let view = cx.entity().downgrade();
 
         let title = match kind {
             RuntimeKind::Ffmpeg => "FFmpeg runtime",
@@ -61,16 +62,14 @@ impl AppView {
                             .justify_end()
                             .gap_2()
                             .child(dialog_button(
-                                cx,
-                                t,
+                                &view,
                                 "runtime-cancel",
                                 "Cancel",
                                 false,
                                 |this, _cx| this.model.close_runtime_dialog(),
                             ))
                             .child(dialog_button(
-                                cx,
-                                t,
+                                &view,
                                 "runtime-confirm",
                                 "Download",
                                 true,
@@ -117,8 +116,7 @@ impl AppView {
                             .flex()
                             .justify_end()
                             .child(dialog_button(
-                                cx,
-                                t,
+                                &view,
                                 "runtime-cancel-download",
                                 "Cancel",
                                 false,
@@ -145,16 +143,14 @@ impl AppView {
                             .justify_end()
                             .gap_2()
                             .child(dialog_button(
-                                cx,
-                                t,
+                                &view,
                                 "runtime-error-close",
                                 "Close",
                                 false,
                                 |this, _cx| this.model.close_runtime_dialog(),
                             ))
                             .child(dialog_button(
-                                cx,
-                                t,
+                                &view,
                                 "runtime-error-retry",
                                 "Retry",
                                 true,
@@ -216,31 +212,27 @@ fn confirm_body(kind: RuntimeKind) -> &'static str {
     }
 }
 
+/// Text buttons (issue #20 item 12b): Kit `Button` — primary for the
+/// affirmative action, outline for the quiet one. Kit handlers are
+/// plain closures, so the view is captured weakly.
 fn dialog_button(
-    cx: &mut Context<AppView>,
-    t: ThemeTokens,
+    view: &WeakEntity<AppView>,
     id: &'static str,
     label: &'static str,
     primary: bool,
     on_click: impl Fn(&mut AppView, &mut Context<AppView>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px_4()
-        .py_2()
-        .rounded_md()
-        .cursor_pointer()
-        .text_sm()
-        .font_weight(FontWeight::BOLD)
-        .when(primary, |d| d.bg(t.primary).text_color(t.on_primary))
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(t.border)
-                .text_color(t.text_muted)
-        })
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            on_click(this, cx);
-            cx.notify();
-        }))
+) -> Button {
+    let view = view.clone();
+    let button = Button::new(id).label(label);
+    let button = if primary {
+        button.primary()
+    } else {
+        button.outline()
+    };
+    button.on_click(move |_, _, cx| {
+        let _ = view.update(cx, |this, view_cx| {
+            on_click(this, view_cx);
+            view_cx.notify();
+        });
+    })
 }

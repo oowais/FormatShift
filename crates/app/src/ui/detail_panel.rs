@@ -14,6 +14,8 @@ use crate::AppView;
 use crate::ui::theme;
 use formatshift_core::types::OptionValue;
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 
 impl AppView {
     pub(crate) fn render_detail(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -90,24 +92,20 @@ impl AppView {
                 }
 
                 // Sticky footer: Convert stays visible at any height.
+                // Issue #20 item 12b: Kit Button, primary variant.
                 let footer = div()
                     .border_t_1()
                     .border_color(t.border)
                     .p_4()
                     .child(
-                        div()
-                            .id("convert")
+                        Button::new("convert")
+                            .primary()
+                            .label("Convert")
                             .w_full()
-                            .py_3()
-                            .rounded_md()
-                            .bg(t.primary)
-                            .text_color(t.on_primary)
-                            .text_center()
-                            .font_weight(FontWeight::BOLD)
+                            .large()
                             // File picking + job submission wiring lands in
                             // a later iteration; shown disabled until then.
-                            .opacity(0.5)
-                            .child("Convert"),
+                            .disabled(true),
                     );
 
                 d.child(header).child(scroll).child(footer)

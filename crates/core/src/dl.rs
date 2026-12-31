@@ -357,6 +357,16 @@ fn basename(name: &str) -> &str {
 }
 
 /// Extract one member (matched by basename) from an archive into `dest`.
+///
+/// Issue #22: extraction writes a sibling temp file and renames it into
+/// place only when complete, so a failed or cancelled extraction never
+/// leaves a partial file at the final destination (which
+/// `component_installed` would trust on the next launch). A stale temp
+/// file is removed at the start of the next attempt.
+/// Issue #21: on Unix, ZIP/7z members get the archive's executable mode
+/// when present and default to 0o755 otherwise, so downloaded runtime
+/// binaries stay spawnable; tar unpack and raw copy preserve modes
+/// themselves.
 pub fn extract_member(
     archive: &Path,
     kind: ArchiveKind,
@@ -367,9 +377,21 @@ pub fn extract_member(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(Error::Io)?;
     }
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "extract".to_string());
+    let temp = dest
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(".{file_name}.part"));
+    let _ = std::fs::remove_file(&temp);
+    // Unix mode to apply after extraction; None = already preserved by
+    // the copy/unpack itself.
+    let mut mode: Option<u32> = None;
     let found = match kind {
         ArchiveKind::Raw => {
-            std::fs::copy(archive, dest).map_err(Error::Io)?;
+            std::fs::copy(archive, &temp).map_err(Error::Io)?;
             true
         }
         ArchiveKind::SevenZ => {
@@ -388,7 +410,18 @@ pub fn extract_member(
                     if basename(&entry.name) == member {
                         let mut buf = Vec::new();
                         r.read_to_end(&mut buf)?;
-                        std::fs::write(dest, &buf)?;
+                        std::fs::write(&temp, &buf)?;
+                        // 7-Zip stores the Unix mode in the high 16
+                        // attribute bits, flagged by 0x8000.
+                        mode = Some(
+                            if entry.has_windows_attributes
+                                && entry.windows_attributes & 0x8000 != 0
+                            {
+                                (entry.windows_attributes >> 16) & 0xFFFF
+                            } else {
+                                0o755
+                            },
+                        );
                         found = true;
                     }
                     Ok(true)
@@ -412,7 +445,7 @@ pub fn extract_member(
                     .to_string_lossy()
                     .into_owned();
                 if basename(&name) == member {
-                    entry.unpack(dest).map_err(Error::Io)?;
+                    entry.unpack(&temp).map_err(Error::Io)?;
                     found = true;
                 }
             }
@@ -438,7 +471,8 @@ pub fn extract_member(
                         .map_err(|e| Error::Download(format!("{e}")))?;
                     let mut buf = Vec::new();
                     entry.read_to_end(&mut buf).map_err(Error::Io)?;
-                    std::fs::write(dest, &buf).map_err(Error::Io)?;
+                    std::fs::write(&temp, &buf).map_err(Error::Io)?;
+                    mode = Some(entry.unix_mode().unwrap_or(0o755));
                     found = true;
                 }
             }
@@ -446,14 +480,27 @@ pub fn extract_member(
         }
     };
     if cancel.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(&temp);
         return Err(Error::Cancelled);
     }
     if !found {
+        let _ = std::fs::remove_file(&temp);
         return Err(Error::Download(format!(
             "member '{member}' not found in {}",
             archive.display()
         )));
     }
+    if let Some(mode) = mode {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
+                .map_err(Error::Io)?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+    }
+    std::fs::rename(&temp, dest).map_err(Error::Io)?;
     Ok(())
 }
 
@@ -472,6 +519,9 @@ pub fn install_component(
     std::fs::create_dir_all(&runtime_dir).map_err(Error::Io)?;
     let temp = runtime_dir.join(".download");
     std::fs::create_dir_all(&temp).map_err(Error::Io)?;
+    // Destination files created by this attempt, removed again on
+    // failure (issue #22) so a half-installed component is never trusted.
+    let mut created: Vec<PathBuf> = Vec::new();
 
     // Unique archive URLs, in order (several files can share one archive).
     let mut urls: Vec<(&str, &str)> = Vec::new();
@@ -495,6 +545,7 @@ pub fn install_component(
             })?;
             for f in component.files.iter().filter(|f| f.url == *url) {
                 let dest = runtime_dir.join(f.dest);
+                let existed = dest.exists();
                 match f.kind {
                     ArchiveKind::Raw => {
                         if let Some(parent) = dest.parent() {
@@ -506,6 +557,9 @@ pub fn install_component(
                         extract_member(&archive_path, kind, f.member.unwrap_or(""), &dest, cancel)?;
                     }
                 }
+                if !existed {
+                    created.push(dest);
+                }
             }
             let _ = std::fs::remove_file(&archive_path);
             on_progress((i + 1) as f32 * segment);
@@ -513,6 +567,14 @@ pub fn install_component(
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&temp);
+    if result.is_err() {
+        // Issue #22: remove files created by this failed or cancelled
+        // install so the next launch re-downloads cleanly instead of
+        // trusting a half-installed component.
+        for path in &created {
+            let _ = std::fs::remove_file(path);
+        }
+    }
     result
 }
 
@@ -697,6 +759,71 @@ mod tests {
         )
         .expect_err("missing member must fail");
         assert!(matches!(err, Error::Download(_)));
+        // Issue #22: a failed extraction leaves no partial destination
+        // and no temp file behind.
+        assert!(!dest.exists(), "no partial dest on failure");
+        assert!(!dir.join(".nope.part").exists(), "temp file cleaned up");
+    }
+
+    #[test]
+    fn cancelled_extract_leaves_no_dest() {
+        let dir = temp_dir("cancel-extract");
+        let dest = dir.join("ffmpeg.exe");
+        let cancel = AtomicBool::new(true);
+        let err = extract_member(
+            &fixture("runtime.zip"),
+            ArchiveKind::Zip,
+            "ffmpeg.exe",
+            &dest,
+            &cancel,
+        )
+        .expect_err("cancelled extraction must fail");
+        assert!(matches!(err, Error::Cancelled));
+        assert!(!dest.exists(), "cancelled extraction leaves no dest");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn successful_extract_leaves_no_temp_file() {
+        let dir = temp_dir("tempfile");
+        let dest = dir.join("ffmpeg.exe");
+        let cancel = AtomicBool::new(false);
+        extract_member(
+            &fixture("runtime.zip"),
+            ArchiveKind::Zip,
+            "ffmpeg.exe",
+            &dest,
+            &cancel,
+        )
+        .expect("extract zip");
+        assert!(dest.is_file());
+        assert!(
+            !dir.join(".ffmpeg.exe.part").exists(),
+            "temp file renamed away"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_zip_marks_member_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("execbit");
+        let dest = dir.join("realesrgan-ncnn-vulkan");
+        let cancel = AtomicBool::new(false);
+        extract_member(
+            &fixture("runtime.zip"),
+            ArchiveKind::Zip,
+            "ffmpeg.exe",
+            &dest,
+            &cancel,
+        )
+        .expect("extract zip");
+        // Issue #21: the fixture carries no Unix mode, so the default
+        // 0o755 applies and the binary stays spawnable.
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
+        assert!(mode & 0o111 != 0, "exec bit set, mode {mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Manual end-to-end check against the real upstream (network); run with

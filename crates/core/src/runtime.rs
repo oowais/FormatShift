@@ -443,14 +443,22 @@ pub fn required_caps(tool: &Tool) -> Vec<Capability> {
             caps
         }
         "audio-cropper" => {
+            // Issue #23: the output keeps the input extension, so any
+            // accepted input can require its own encoder. Declare the
+            // union of the variable encoders audio_codec_args can select
+            // (built-ins like aac/pcm_s16le/flac stay omitted per the
+            // rule above) — matching only the first input's encoder
+            // under-declared ogg/opus/wma jobs.
             let mut caps = input_demuxers(tool);
             caps.push(Filter("afade"));
-            // Output keeps the input extension; external encoders per ext.
-            match input {
-                "mp3" => caps.push(Encoder("libmp3lame")),
-                "ogg" => caps.push(Encoder("libvorbis")),
-                "opus" => caps.push(Encoder("libopus")),
-                _ => {}
+            for ext in tool.input_formats {
+                match *ext {
+                    "mp3" => caps.push(Encoder("libmp3lame")),
+                    "ogg" => caps.push(Encoder("libvorbis")),
+                    "opus" => caps.push(Encoder("libopus")),
+                    "wma" => caps.push(Encoder("wmav2")),
+                    _ => {}
+                }
             }
             caps
         }
@@ -490,6 +498,21 @@ mod tests {
     use super::*;
     use crate::registry::TOOLS;
     use crate::types::ToolKind;
+
+    #[test]
+    fn audio_cropper_declares_every_variable_encoder() {
+        // Issue #23: the cropper's output keeps the input extension, so
+        // gating must cover every encoder its builder can select — not
+        // just the first input format's (mp3).
+        let tool = crate::registry::find_tool("audio-cropper").unwrap();
+        let caps = required_caps(tool);
+        for encoder in ["libmp3lame", "libvorbis", "libopus", "wmav2"] {
+            assert!(
+                caps.contains(&Capability::Encoder(encoder)),
+                "audio-cropper missing Encoder({encoder}) in {caps:?}"
+            );
+        }
+    }
 
     #[test]
     fn parse_demuxer_aliases() {

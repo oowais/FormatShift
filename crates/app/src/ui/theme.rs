@@ -5,7 +5,7 @@
 //! held by `AppView` (issue #20 item 3); persistence lands with the
 //! interaction-contracts step (item 7).
 
-use gpui::{rgb, rgba, Rgba};
+use gpui_kit::{rgb, rgba, Rgba};
 
 /// UI-only palette state (issue #20 item 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -114,7 +114,7 @@ pub fn tokens(mode: ThemeMode) -> ThemeTokens {
 /// registered colors, so the overrides go in a second update. The
 /// mapping is curated (handles, sidebar, popovers, primary actions);
 /// item 13 completes it for every control.
-pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui::App) {
+pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui_kit::App) {
     use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
 
     let kit_mode = match mode {
@@ -152,7 +152,7 @@ pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui::App) {
         c.sidebar_foreground = t.text.into();
         // The shell's resize handle paints the divider; Kit Sidebar's
         // own right border would double it.
-        c.sidebar_border = gpui::Hsla::transparent_black();
+        c.sidebar_border = gpui_kit::Hsla::transparent_black();
         c.sidebar_accent = t.selection_soft.into();
         c.sidebar_accent_foreground = t.selection_text.into();
         c.sidebar_primary = t.primary.into();

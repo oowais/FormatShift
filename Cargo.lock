@@ -2143,7 +2143,6 @@ dependencies = [
  "formatshift-core",
  "gpui",
  "gpui-kit",
- "gpui_platform",
 ]
 
 [[package]]

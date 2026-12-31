@@ -14,16 +14,16 @@ path = "src/main.rs"
 [dependencies]
 formatshift-core = { path = "../core" }
 formatshift-appmodel = { path = "../appmodel" }
-# Phase 6 UI: GPUI, exact-pinned per maintainer instruction. Pre-1.0:
-# upgrade deliberately, never floating.
-gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
-# Issue #20 step 7 spike: GPUI Kit, exact-pinned, default features
-# (official GPUI 0.3.0 backend — NOT GPUI Fast). Evaluation only; the
-# migration steps decide whether it stays.
+# Issue #20 item 13 final cleanup: the app depends on GPUI only through
+# the Kit facade (exact-pinned, official GPUI 0.3.0 backend — NOT GPUI
+# Fast). One GPUI runtime across the workspace.
 gpui-kit = "=1.2.0"
 
 [dev-dependencies]
 # Issue #20 item 13: headless component tests. Feature-unified only for
 # test builds; release builds keep the default feature set above.
 gpui-kit = { version = "=1.2.0", features = ["test-support"] }
+# gpui-macros attribute expansions (#[gpui_kit::test]) emit ::gpui::
+# paths, so the test build still names the crate directly. Same exact
+# version — one runtime, never two.
+gpui = "=0.3.0"

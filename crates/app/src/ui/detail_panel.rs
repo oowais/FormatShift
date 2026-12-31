@@ -17,7 +17,7 @@ use crate::ui::theme;
 use crate::ui::tooltip::tooltip;
 use crate::AppView;
 use formatshift_core::types::OptionValue;
-use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
+use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
@@ -96,7 +96,7 @@ impl AppView {
                             .items_center()
                             .justify_center()
                             .child(
-                                gpui::svg()
+                                gpui_kit::svg()
                                     .path("icons/plus.svg")
                                     .size(px(18.))
                                     .text_color(t.text_muted),
@@ -195,7 +195,7 @@ impl AppView {
                     .border_t_1()
                     .border_color(t.border)
                     .child(
-                        gpui::svg()
+                        gpui_kit::svg()
                             .path("icons/folder.svg")
                             .size(px(16.))
                             .text_color(t.text_muted),

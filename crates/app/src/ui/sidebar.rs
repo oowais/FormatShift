@@ -18,7 +18,7 @@ use crate::ui::tooltip::tooltip;
 use crate::AppView;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement, KeyDownEvent};
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement, KeyDownEvent};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem,
 };
@@ -49,8 +49,8 @@ pub(crate) struct NavGroup {
 }
 
 /// Render an SVG icon from the app asset source at a fixed size and color.
-fn icon(path: &str, size: f32, color: gpui::Rgba) -> impl IntoElement {
-    gpui::svg()
+fn icon(path: &str, size: f32, color: gpui_kit::Rgba) -> impl IntoElement {
+    gpui_kit::svg()
         .path(path)
         .size(px(size))
         .text_color(color)
@@ -220,7 +220,7 @@ impl AppView {
         t: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mark = gpui::svg()
+        let mark = gpui_kit::svg()
             .path("formatshift/icons/mark.svg")
             .size(px(28.))
             .flex_shrink_0();
@@ -240,7 +240,7 @@ impl AppView {
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
             .child(
-                gpui::svg()
+                gpui_kit::svg()
                     .path(if collapsed {
                         "icons/panel-left-open.svg"
                     } else {

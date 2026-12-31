@@ -5,7 +5,7 @@
 //! to GPUI Kit's bundled Lucide set — so `svg().path("icons/…")` resolves
 //! Kit icons and `svg().path("formatshift/icons/…")` resolves ours.
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui_kit::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 pub(crate) struct AppAssets;

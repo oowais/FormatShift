@@ -12,7 +12,7 @@ use crate::ui::theme;
 use crate::AppView;
 use formatshift_core::registry::tools_by_category;
 use formatshift_core::types::Category;
-use gpui::{div, prelude::*, px, Context, IntoElement};
+use gpui_kit::{div, prelude::*, px, Context, IntoElement};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem};
 use gpui_kit::component::{Icon, IndexPath};
 

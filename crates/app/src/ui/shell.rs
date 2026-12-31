@@ -12,7 +12,7 @@
 
 use crate::ui::theme;
 use crate::AppView;
-use gpui::{div, prelude::*, px, Context, IntoElement, KeyDownEvent, Pixels};
+use gpui_kit::{div, prelude::*, px, Context, IntoElement, KeyDownEvent, Pixels};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 
 impl AppView {

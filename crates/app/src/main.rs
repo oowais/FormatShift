@@ -10,15 +10,15 @@
 //! crate only draws it and forwards intent. Replacing GPUI means
 //! replacing `ui/`, nothing else.
 //!
-//! The Kit facade re-exports the same gpui 0.3.0 runtime, so every
-//! existing `gpui::` import in ui/ keeps working unchanged;
+//! All GPUI access goes through the Kit facade (issue #20 item 13):
+//! `gpui_kit::*` re-exports the same gpui 0.3.0 runtime, and
 //! `gpui_kit::open_window` wraps AppView in Kit's Root, which hosts
 //! dialogs, sheets and notifications.
 
 mod ui;
 
 use formatshift_appmodel::{AppModel, ThemePref};
-use gpui::{
+use gpui_kit::{
     prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
     Window, WindowBounds, WindowOptions,
 };
@@ -249,7 +249,7 @@ impl AppView {
     /// `on_resize` on mouse-up only, so prefs are written once per drag:
     /// below 200px the sidebar switches to icon mode, and the inspector
     /// width is remembered while it is visible.
-    fn on_shell_resized(&mut self, sizes: &[gpui::Pixels]) {
+    fn on_shell_resized(&mut self, sizes: &[gpui_kit::Pixels]) {
         if let Some(w) = sizes.first() {
             let w = f32::from(*w);
             self.sidebar_collapsed = w < 200.;
@@ -335,7 +335,7 @@ fn print_tool_tree() {
 mod tests {
     use super::*;
     use formatshift_appmodel::UiPrefs;
-    use gpui::{Hsla, TestAppContext, VisualTestContext};
+    use gpui_kit::{Hsla, TestAppContext, VisualTestContext};
     use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
     use gpui_kit::component::IndexPath;
 
@@ -352,7 +352,7 @@ mod tests {
     /// Issue #20 item 13: the picker cascade and tool selection work
     /// headlessly — a From change rebuilds the To items, and a To
     /// change selects the registry tool for the (input, output) pair.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn picker_cascade_selects_tool(cx: &mut TestAppContext) {
         let (view, cx) = test_view(cx);
         cx.update(|window, cx| {
@@ -407,7 +407,7 @@ mod tests {
     /// Issue #20 item 13: the Kit global theme follows our palette in
     /// both modes — mode flag plus the mapped background/sidebar/
     /// primary roles.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn kit_theme_follows_our_palette(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -429,7 +429,7 @@ mod tests {
 
     /// Issue #20 item 13: opening the palette clears a dirty query;
     /// closing flips the open flag back.
-    #[gpui::test]
+    #[gpui_kit::test]
     fn command_palette_open_clears_query(cx: &mut TestAppContext) {
         let (view, cx) = test_view(cx);
         cx.update(|window, cx| {

@@ -2218,10 +2218,13 @@ dependencies = [
 name = "formatshift-app"
 version = "0.2.2"
 dependencies = [
+ "embed-resource",
  "formatshift-appmodel",
  "formatshift-core",
  "gpui",
  "gpui-kit",
+ "raw-window-handle",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -17,6 +17,9 @@
 
 mod ui;
 
+#[cfg(windows)]
+mod window_icon;
+
 use formatshift_appmodel::{AppModel, ThemePref};
 use formatshift_core::engine::{Engine, EngineEvent};
 use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
@@ -92,6 +95,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Windows title-bar/taskbar icon (GPUI 0.3's WindowOptions::icon
+        // is X11-only); no-op on the headless test platform.
+        #[cfg(windows)]
+        window_icon::apply(window);
         // Issue #20 item 12: the palette's interaction state is a
         // view-level entity; CommandState::new needs the window for
         // its query input.

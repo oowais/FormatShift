@@ -1,0 +1,6 @@
+#define IDI_ICON1 1
+
+// Path is relative to this crate's directory (the build-script working
+// directory). Keep in sync with the IDI_ICON1 constant in
+// src/window_icon.rs.
+IDI_ICON1 ICON DISCARDABLE "..\\..\\packaging\\appimage\\formatshift.ico"

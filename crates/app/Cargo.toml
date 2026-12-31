@@ -18,6 +18,21 @@ formatshift-appmodel = { path = "../appmodel" }
 # the Kit facade (exact-pinned, official GPUI 0.3.0 backend — NOT GPUI
 # Fast). One GPUI runtime across the workspace.
 gpui-kit = "=1.2.0"
+# Window icon (post-#20 polish): raw handle access for the Win32 HWND
+# (GPUI 0.3's WindowOptions::icon is X11-only) plus the Win32 calls that
+# set the title-bar/taskbar icon. windows-sys matches the version already
+# in the tree; embed-resource compiles the icon into the exe (build.rs).
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 # Issue #20 item 13: headless component tests. Feature-unified only for

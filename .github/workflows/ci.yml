@@ -16,6 +16,7 @@ on:
       - 'binaries/fetch_binaries.sh'
       - 'binaries/fetch_binaries.ps1'
       - 'packaging/*.py'
+      - 'packaging/*.ps1'
       - 'packaging/appimage/**'
       - 'packaging/innosetup/**'
       - 'packaging/build-appimage.sh'
@@ -32,6 +33,7 @@ on:
       - 'binaries/fetch_binaries.sh'
       - 'binaries/fetch_binaries.ps1'
       - 'packaging/*.py'
+      - 'packaging/*.ps1'
       - 'packaging/appimage/**'
       - 'packaging/innosetup/**'
       - 'packaging/build-appimage.sh'
@@ -137,8 +139,14 @@ jobs:
       - name: Verify core + appmodel stay UI-free
         if: runner.os == 'Linux'
         run: |
-          ! cargo tree -p formatshift-core -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'
-          ! cargo tree -p formatshift-appmodel -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'
+          # Issue #31: capture the trees first so a cargo failure fails
+          # the step — piping straight into grep let a failed cargo tree
+          # pass the negated grep silently.
+          set -e
+          cargo tree -p formatshift-core -e normal > /tmp/tree-core.txt
+          cargo tree -p formatshift-appmodel -e normal > /tmp/tree-appmodel.txt
+          ! grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter' /tmp/tree-core.txt
+          ! grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter' /tmp/tree-appmodel.txt
 
       # Issue #20 item 13: exactly one GPUI runtime. The app reaches
       # GPUI only through the gpui-kit facade; any gpui* crate in two
@@ -148,7 +156,14 @@ jobs:
       - name: Verify single GPUI runtime
         if: runner.os == 'Linux'
         run: |
-          dups=$(cargo tree -p formatshift-app -e normal --prefix none \
-            | grep -oE 'gpui[a-z_]* v[0-9.]+' | sort -u | awk '{print $1}' | uniq -d)
-          if [ -n "$dups" ]; then echo "duplicate GPUI runtimes: $dups"; exit 1; fi
-          test "$(cargo tree -p formatshift-app -e normal --prefix none | grep -oE 'gpui v[0-9.]+' | sort -u | wc -l)" -eq 1
+          # Issue #31: the crate regex must include hyphens (gpui-kit,
+          # gpui-base, gpui-component, ...) — the old [a-z_]* pattern
+          # missed every hyphenated GPUI crate, so duplicate versions of
+          # those passed silently. Any crate in two versions can link two
+          # runtimes into one binary.
+          set -e
+          cargo tree -p formatshift-app -e normal --prefix none > /tmp/tree-app.txt
+          dups=$(grep -oE 'gpui[a-z0-9_-]* v[0-9.]+' /tmp/tree-app.txt \
+            | sort -u | awk '{print $1}' | uniq -d || true)
+          if [ -n "$dups" ]; then echo "duplicate GPUI crates: $dups"; exit 1; fi
+          test "$(grep -oE 'gpui v[0-9.]+' /tmp/tree-app.txt | sort -u | wc -l)" -eq 1

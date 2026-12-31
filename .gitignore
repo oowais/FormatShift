@@ -35,3 +35,6 @@ rustc-ice-*.txt
 # Packaging build artifacts
 /packaging/out/
 /.cache/
+
+# Update-signing private key must never be committed (issue #12)
+*update-key-private*

@@ -11,7 +11,7 @@ use crate::registry::find_tool;
 use crate::runtime;
 use crate::tools::{convert, metadata};
 use crate::types::{Category, Job, Options, OptionsExt, Tool, ToolKind};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -38,6 +38,8 @@ struct Shared {
     queue: Mutex<VecDeque<(Job, Arc<AtomicBool>)>>,
     condvar: Condvar,
     cancellations: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    /// Output paths reserved by queued/running jobs (issue #25).
+    allocated: Mutex<HashSet<PathBuf>>,
     shutdown: AtomicBool,
 }
 
@@ -65,6 +67,7 @@ impl Engine {
             queue: Mutex::new(VecDeque::new()),
             condvar: Condvar::new(),
             cancellations: Mutex::new(HashMap::new()),
+            allocated: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
         });
         let mut workers = Vec::new();
@@ -112,6 +115,10 @@ impl Engine {
     fn enqueue(&self, mut job: Job) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         job.id = id;
+        // Issue #25: reserve the output path before queueing — the
+        // filesystem check in unique_output_path cannot see outputs that
+        // queued jobs have not created yet.
+        reserve_output(&mut lock_recover(&self.shared.allocated), &mut job);
         let cancel = Arc::new(AtomicBool::new(false));
         lock_recover(&self.shared.cancellations).insert(id, Arc::clone(&cancel));
         {
@@ -133,7 +140,11 @@ impl Engine {
     }
 
     /// Stop accepting work and join the worker threads.
-    pub fn shutdown(self) {
+    pub fn shutdown(mut self) {
+        self.shutdown_impl();
+    }
+
+    fn shutdown_impl(&mut self) {
         {
             // Same lost-wakeup rule as submit(): set the flag and notify
             // while holding the queue lock, otherwise a worker between its
@@ -142,9 +153,19 @@ impl Engine {
             self.shared.shutdown.store(true, Ordering::SeqCst);
             self.shared.condvar.notify_all();
         }
-        for worker in self.workers {
+        for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Engine {
+    /// Issue #29: dropping the engine (e.g. the view closing) must not
+    /// detach the worker threads — signal shutdown and join them just
+    /// like `shutdown()`. Idempotent: `shutdown()` drains the handles,
+    /// so the drop that follows is a no-op.
+    fn drop(&mut self) {
+        self.shutdown_impl();
     }
 }
 
@@ -177,6 +198,10 @@ fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>) {
             .unwrap_or_else(|_| JobOutcome::Failed(Error::Internal("the job panicked".to_string())))
         };
         lock_recover(&shared.cancellations).remove(&job.id);
+        // The output file now exists (Done) or was cleaned up
+        // (Failed/Cancelled), so the filesystem check covers future
+        // submissions and the reservation can be released.
+        lock_recover(&shared.allocated).remove(&job.output);
         let _ = event_tx.send(EngineEvent::Finished {
             job_id: job.id,
             outcome,
@@ -505,6 +530,46 @@ pub fn default_output_dir(tool: &Tool) -> PathBuf {
     home.join(folder).join("FormatShift")
 }
 
+/// Issue #25: reserve a job's output path against paths already
+/// allocated to queued or running jobs. `unique_output_path` only
+/// checks the filesystem, so two submissions made before a worker
+/// creates its output would otherwise receive the same path (and one
+/// job's cancellation cleanup could delete the other's output).
+/// Picks the next `-N` variant when the candidate is taken; the
+/// reservation is released by the worker when the job finishes.
+fn reserve_output(allocated: &mut HashSet<PathBuf>, job: &mut Job) {
+    if !allocated.contains(&job.output) && !job.output.exists() {
+        allocated.insert(job.output.clone());
+        return;
+    }
+    let dir = job
+        .output
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    let stem = job
+        .output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output")
+        .to_string();
+    let ext = job
+        .output
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("out")
+        .to_string();
+    for i in 1..1000u32 {
+        let candidate = dir.join(format!("{stem}-{i}.{ext}"));
+        if !allocated.contains(&candidate) && !candidate.exists() {
+            job.output = candidate.clone();
+            allocated.insert(candidate);
+            return;
+        }
+    }
+    allocated.insert(job.output.clone());
+}
+
 /// Collision-free output path: `<stem>.<ext>`, appending `-1`, `-2`, ...
 /// when the name is taken. Never returns the input path itself.
 pub fn unique_output_path(dir: &Path, input: &Path, out_ext: &str) -> PathBuf {
@@ -570,6 +635,43 @@ mod tests {
 
     fn tool(id: &str) -> &'static Tool {
         find_tool(id).expect("tool must exist")
+    }
+
+    #[test]
+    fn drop_shuts_down_workers() {
+        // Issue #29: dropping the engine must wake and join idle
+        // workers instead of detaching them — this returns promptly
+        // rather than hanging or leaking threads.
+        let (engine, _rx) = Engine::new(2);
+        drop(engine);
+    }
+
+    #[test]
+    fn reserve_output_never_assigns_same_path_twice() {
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-reserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"x").unwrap();
+
+        let mut a = build_job("mp4-to-gif", &input, Options::new(), Some(&dir)).unwrap();
+        let mut b = build_job("mp4-to-gif", &input, Options::new(), Some(&dir)).unwrap();
+        assert_eq!(a.output, b.output, "same candidate before reservation");
+
+        let mut allocated = HashSet::new();
+        reserve_output(&mut allocated, &mut a);
+        reserve_output(&mut allocated, &mut b);
+        assert_ne!(a.output, b.output, "issue #25: reservations must differ");
+
+        // Once the first job finishes and releases its reservation, the
+        // name is reusable (the file itself does not exist here).
+        allocated.remove(&a.output);
+        let mut c = build_job("mp4-to-gif", &input, Options::new(), Some(&dir)).unwrap();
+        reserve_output(&mut allocated, &mut c);
+        assert_eq!(c.output, a.output, "released name is reusable");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

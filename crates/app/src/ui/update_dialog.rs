@@ -62,7 +62,12 @@ impl AppView {
                 })
                 .tooltip(tooltip(tip))
                 .on_click(cx.listener(|this, _, _, cx| {
+                    // Opens the update dialog from either host — sidebar
+                    // footer or the settings modal. Close settings so only
+                    // one modal is open (the sidebar is occluded while a
+                    // modal is up, so the in-modal chip is the way through).
                     this.update_open = true;
+                    this.settings_open = false;
                     cx.notify();
                 })),
         )
@@ -285,20 +290,24 @@ impl AppView {
             UpdateState::Idle => "Not checked yet".to_string(),
             UpdateState::Checking { .. } => "Checking for updates…".to_string(),
             UpdateState::Available(info) => {
-                format!("Version {} available — click the update chip", info.version)
+                format!("Version {} available", info.version)
             }
             UpdateState::Later(info) => format!("Version {} deferred", info.version),
             UpdateState::Downloading { progress, .. } => {
                 format!("Downloading {}%", (progress * 100.0).round() as u32)
             }
             UpdateState::Ready { info, .. } => {
-                format!("Version {} ready — click the update chip", info.version)
+                format!("Version {} ready to install", info.version)
             }
             UpdateState::Failed { message, .. } => format!("Update failed: {message}"),
             UpdateState::UpToDate => format!("You're up to date ({CURRENT_VERSION})"),
         };
         let switch_view = view.clone();
         let auto = self.auto_check_updates;
+        // The same update chip as the sidebar footer, so the update action
+        // is reachable from both places (maintainer request). Clicking it
+        // closes this dialog and opens the update dialog.
+        let chip = self.render_update_chip(false, t, cx);
 
         let card = dialog_card(t, "Settings")
             .child(
@@ -332,6 +341,7 @@ impl AppView {
                 "Update status",
                 div().text_sm().text_color(t.text_muted).child(status_text),
             ))
+            .children(chip)
             .child(div().text_xs().text_color(t.text_muted).child(
                 "Update checks contact GitHub only. No telemetry — your files never leave this machine.",
             ))

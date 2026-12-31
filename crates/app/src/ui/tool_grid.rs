@@ -19,6 +19,7 @@ use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
 use formatshift_core::types::{Category, Tool};
 use gpui::{Context, FontWeight, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
+use gpui_kit::component::kbd::Kbd;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -481,15 +482,20 @@ impl AppView {
 
     fn render_search_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // Issue #20 item 12: the box opens the Ctrl+K command palette;
-        // it already reflects model state.
+        // it already reflects model state. Item 12b: the shortcut hint
+        // is a Kit Kbd chip instead of plain text.
         let t = theme::tokens(self.theme_mode);
         let text = if self.model.search().is_empty() {
-            "Search, like \"mov to mp4\"   (Ctrl K)".to_string()
+            "Search, like \"mov to mp4\"".to_string()
         } else {
             self.model.search().to_string()
         };
         div()
             .id("search")
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .px_3()
             .py_2()
             .rounded_md()
@@ -503,6 +509,7 @@ impl AppView {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_command_palette(window, cx);
             }))
-            .child(text)
+            .child(div().child(text))
+            .child(Kbd::label("Ctrl K"))
     }
 }

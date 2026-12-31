@@ -15,15 +15,16 @@
 
 use crate::AppView;
 use crate::ui::theme;
+use crate::ui::tooltip::tooltip;
 use formatshift_core::types::OptionValue;
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 
-use crate::ui::tooltip::tooltip;
-
 impl AppView {
-    pub(crate) fn render_detail(&mut self, _cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_detail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.model.selected_tool();
         let options = tool.map(|t| self.model.options_for(t));
         let t = theme::tokens(self.theme_mode);
@@ -136,25 +137,60 @@ impl AppView {
                     .px_5();
                 if let Some(options) = &options {
                     for spec in tool.options {
-                        let value = options
-                            .get(spec.id())
-                            .map(option_value_text)
-                            .unwrap_or_default();
-                        scroll = scroll.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .w_full()
-                                .py_1()
-                                .child(div().text_sm().child(spec.label().to_string()))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(t.text_muted)
-                                        .child(value),
-                                ),
-                        );
+                        // Issue #20 item 12b: option labels are Kit Labels
+                        // (plain div text is not in the accessibility
+                        // tree); bool options are interactive Kit
+                        // Switches wired to AppModel::set_option, other
+                        // values stay muted text.
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .py_1()
+                            .child(
+                                Label::new(spec.label())
+                                    .id(format!("option-label-{}", spec.id()))
+                                    .text_sm(),
+                            );
+                        let bool_value = options.get(spec.id()).and_then(|value| match value {
+                            OptionValue::Bool(b) => Some(*b),
+                            _ => None,
+                        });
+                        if let Some(checked) = bool_value {
+                            // Controlled component: the handler writes the
+                            // requested value into the model and notifies.
+                            let view = cx.entity().downgrade();
+                            let tool_id = tool.id;
+                            let key = spec.id();
+                            row = row.child(
+                                Switch::new(format!("option-switch-{}", spec.id()))
+                                    .checked(checked)
+                                    .accessibility_label(spec.label())
+                                    .on_change(move |requested, _, cx| {
+                                        let _ = view.update(cx, |this, view_cx| {
+                                            this.model.set_option(
+                                                tool_id,
+                                                key,
+                                                OptionValue::Bool(*requested),
+                                            );
+                                            view_cx.notify();
+                                        });
+                                    }),
+                            );
+                        } else {
+                            let value = options
+                                .get(spec.id())
+                                .map(option_value_text)
+                                .unwrap_or_default();
+                            row = row.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(t.text_muted)
+                                    .child(value),
+                            );
+                        }
+                        scroll = scroll.child(row);
                     }
                 }
 

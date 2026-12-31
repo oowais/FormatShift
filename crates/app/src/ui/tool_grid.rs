@@ -20,6 +20,7 @@ use crate::ui::theme::ThemeTokens;
 use formatshift_core::types::{Category, Tool};
 use gpui::{Context, FontWeight, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::label::Label;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -458,14 +459,17 @@ impl AppView {
                 cx.notify();
             }))
             .child(
-                div()
+                // Issue #20 item 12b: Kit Label puts the title in the
+                // accessibility tree; the id keeps loop-built labels
+                // distinct for assistive technology.
+                Label::new(tool.title)
+                    .id(format!("card-title-{}", tool.id))
                     .font_weight(FontWeight::BOLD)
                     .text_color(if is_selected {
                         t.selection_text
                     } else {
                         t.text
-                    })
-                    .child(tool.title),
+                    }),
             )
             .child(
                 div()

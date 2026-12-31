@@ -204,3 +204,33 @@ Design:
   no FFmpeg source offer. See THIRD-PARTY.md.
 - **CI/dev still use the fetch scripts** in `binaries/` via the env
   overrides; release workflows no longer fetch or stage binaries.
+
+## Issue #20 — UI redesign on GPUI Kit
+
+The UI was rebuilt (blue semantic tokens, graphite dark palette chosen
+by the maintainer over a deep-navy candidate, responsive shell) and then
+migrated component-by-component onto **GPUI Kit 1.2.0** (exact-pinned,
+official GPUI 0.3.0 backend; GPUI Fast not enabled). Decisions of note:
+
+- **Facade-only dependency**: all view code imports `gpui_kit::*`; the
+  direct `gpui`/`gpui_platform` dependencies were removed. `gpui` stays
+  as a dev-dependency because gpui-macros attribute expansions
+  (`#[gpui_kit::test]`) emit `::gpui::` paths — same exact version, so
+  CI guards a single `gpui v0.3.0` runtime.
+- **Kit theme vs our tokens**: Kit defaults to light mode, which painted
+  a white resize divider on the dark UI. `apply_kit_theme` switches
+  Kit's mode and maps our semantic palette onto `ThemeColor` at startup
+  and on every toggle; mode loads replace colors, so overrides go in a
+  second `Theme::update`.
+- **Panel-owned widths**: Kit Sidebar's own collapse animation conflicts
+  with resizable-panel widths, so the sidebar uses a non-pixel width
+  (skipping the animation wrapper) and collapse is driven through the
+  panel state — 48px rail (Kit's `COLLAPSED_WIDTH`), drag release below
+  200px snaps to the rail.
+- **Badge evaluated, not adopted**: Kit `Badge` is a corner-overlay
+  notification badge; our count badges and status dots are inline row
+  elements, so no migration without breaking layout.
+- **Placeholders marked as coming**: the inspector drop zone and output
+  destination are visible but unwired (maintainer choice); real file
+  picking and job submission are a separate iteration. `AppModel`
+  already exposes `submit`/`set_output_dir` for that wiring.

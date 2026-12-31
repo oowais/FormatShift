@@ -30,9 +30,40 @@ documents how the UI framework can be replaced later.
   displayable job state. Depends only on core; no UI imports, guarded
   the same way. This crate is the **swappable-UI seam**.
 - **View crates** — render the model and forward user intent into it.
-  `crates/app` is the GPUI view today (pinned `gpui`/`gpui_platform`
-  0.3.0). Replacing the UI means writing a new view crate against
-  appmodel + core; core and appmodel do not change.
+  `crates/app` is the GPUI Kit view today (issue #20): all GPUI access
+  goes through the `gpui_kit` facade (exact-pinned 1.2.0, one
+  `gpui 0.3.0` runtime — guarded in CI). `gpui` remains a
+  dev-dependency only, because gpui-macros attribute expansions emit
+  `::gpui::` paths. Replacing the UI means writing a new view crate
+  against appmodel + core; core and appmodel do not change.
+
+## View layer today (issue #20)
+
+- **Hosting**: `gpui_kit::application` + `open_window` wrap the view in
+  Kit's `Root` (dialogs, sheets, notifications).
+- **Shell**: Kit `ResizablePanelGroup` (sidebar / center / conditional
+  inspector); panel widths live in a `ResizableState` entity observed
+  by the view. Sidebar 48–280px with a 48px icon rail below 200px;
+  inspector 320–480px, both persisted.
+- **Navigation**: Kit `Sidebar` + `SidebarGroup` + `SidebarMenu`
+  (keyboard contract included); Ctrl+B bubbles to a view handler.
+- **Command palette**: Ctrl+K opens Kit `Command` in a modal overlay;
+  entries build from the registry, grouped by category, with format
+  keywords; Enter fires the SelectTool intent.
+- **Format picker**: two Kit `Combobox` fields (From input formats → To
+  valid outputs); the cascade and tool selection run in `subscribe_in`
+  handlers in `AppView::new`.
+- **Controls**: Kit `Button`, `Switch` (bool options write through
+  `AppModel::set_option`), `Label`, `Kbd`, `Tooltip`. Kit `Badge` was
+  evaluated and skipped (corner-overlay only, no inline fit).
+- **Theming**: `ui::theme::apply_kit_theme` maps the semantic palette
+  onto Kit's global `ThemeColor` at startup and on every theme toggle
+  (Kit defaults to light mode). WCAG contrast tests cover our tokens;
+  a headless test covers the mapping.
+- **Tests**: headless `gpui::test` view tests (picker cascade, theme
+  mapping, palette state) via `gpui-kit/test-support` as a
+  dev-dependency; keyboard/focus/resize interaction is covered by
+  Kit's own component tests plus manual review.
 
 ## Issue #11 boundary (desktop today, Android later)
 
@@ -49,8 +80,8 @@ Platform assumptions that a mobile port must revisit (porting risks,
 explicitly recorded per #11):
 
 - **Process spawning:** FFmpeg/ffprobe/realesrgan run as desktop
-  binaries via `std::process::Command` (binary discovery walks up from
-  the exe/CWD looking for `binaries/`, then PATH). Android may require
+  binaries via `std::process::Command` (binary discovery: env override
+  → system PATH → per-user runtime dir, issue #17). Android may require
   ABI-specific shared libraries and JNI/library-based execution instead;
   the core boundary must not make that impossible. Today the spawning
   lives in `ffmpeg.rs` / `tools/upscale.rs` behind small function

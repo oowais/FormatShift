@@ -139,3 +139,16 @@ jobs:
         run: |
           ! cargo tree -p formatshift-core -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'
           ! cargo tree -p formatshift-appmodel -e normal | grep -qiE 'gpui|egui|iced|tauri|dioxus|flutter'
+
+      # Issue #20 item 13: exactly one GPUI runtime. The app reaches
+      # GPUI only through the gpui-kit facade; any gpui* crate in two
+      # versions would link two runtimes into one binary. (cargo tree
+      # -d means "repeated in graph", not "two versions" — so compare
+      # versions explicitly.)
+      - name: Verify single GPUI runtime
+        if: runner.os == 'Linux'
+        run: |
+          dups=$(cargo tree -p formatshift-app -e normal --prefix none \
+            | grep -oE 'gpui[a-z_]* v[0-9.]+' | sort -u | awk '{print $1}' | uniq -d)
+          if [ -n "$dups" ]; then echo "duplicate GPUI runtimes: $dups"; exit 1; fi
+          test "$(cargo tree -p formatshift-app -e normal --prefix none | grep -oE 'gpui v[0-9.]+' | sort -u | wc -l)" -eq 1

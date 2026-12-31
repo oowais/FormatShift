@@ -8,8 +8,9 @@ uploaded, and originals are never modified.
 > Status: early development. The tool registry (53 tools), the conversion
 > engine (all 48 format converters), the three editors, the privacy cleaner,
 > video-to-frames and the AI upscaler (2x/4x, offline via Vulkan) are
-> implemented and covered by integration tests. The desktop UI comes next
-> (Phase 6), then packaging (Phase 7).
+> implemented and covered by integration tests. The desktop app (GPUI Kit:
+> sidebar, responsive grid, inspector, Ctrl+K command palette, cascading
+> format picker, dark/light themes) is implemented; packaging is next.
 
 ## Build
 
@@ -20,10 +21,11 @@ The desktop app crate (`formatshift-app`, GPUI view layer) requires
 ```powershell
 cargo build --workspace
 cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
 ```
 
-Run the desktop app (Phase 6 GPUI spike — three-pane layout generated
-from the registry):
+Run the desktop app (GPUI Kit view, issue #20):
 
 ```powershell
 cargo run -p formatshift-app
@@ -49,11 +51,12 @@ cargo run -p formatshift-app -- --tools
 ## Repository layout
 
 ```
-crates/core   # all conversion logic, no UI imports
-crates/app    # desktop app (depends on core)
-binaries/     # FFmpeg + realesrgan, fetched by script, never committed
+crates/core      # all conversion logic, no UI imports
+crates/appmodel  # client state + behavior, no UI imports (swappable-UI seam)
+crates/app       # desktop app (GPUI Kit view; depends on core + appmodel)
+binaries/        # FFmpeg + realesrgan, fetched by script, never committed
 docs/
-samples/      # generated test samples (not committed)
+samples/         # generated test samples (not committed)
 ```
 
 ## License

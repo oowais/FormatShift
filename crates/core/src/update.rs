@@ -12,7 +12,9 @@ use crate::error::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signature, VerifyingKey};
 use std::cmp::Ordering;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 /// The sparkle XML namespace used by Sparkle and WinSparkle appcasts.
 pub const SPARKLE_NS: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
@@ -195,6 +197,109 @@ pub fn verify_package(
     let signature = Signature::from_bytes(&sig_bytes);
     key.verify_strict(file_bytes, &signature)
         .map_err(|_| invalid())
+}
+
+/// Downloads an update package into `dest_dir` and verifies its Ed25519
+/// signature before it appears under its final name. Fail-closed:
+/// non-HTTPS URLs, unsafe file names, cancellation, truncated downloads
+/// and signature mismatches all return an error and remove the partial
+/// file, so a rejected package can never look installed.
+pub fn download_package(
+    info: &UpdateInfo,
+    public_key_b64: &str,
+    dest_dir: &Path,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f32),
+) -> Result<PathBuf> {
+    if !info.download_url.starts_with("https://") {
+        return Err(Error::UpdateFeed(format!(
+            "refusing non-HTTPS download URL: {}",
+            info.download_url
+        )));
+    }
+    let name = info
+        .download_url
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| Error::UpdateFeed("enclosure URL has no file name".into()))?;
+    // The name becomes a local path: allow only plain file characters so
+    // a malicious feed cannot write outside `dest_dir`.
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(Error::UpdateFeed(format!(
+            "unsafe enclosure file name: {name}"
+        )));
+    }
+
+    std::fs::create_dir_all(dest_dir)?;
+    let final_path = dest_dir.join(name);
+    let part_path = dest_dir.join(format!("{name}.part"));
+    let result = download_verified(
+        info,
+        public_key_b64,
+        &part_path,
+        &final_path,
+        cancel,
+        on_progress,
+    );
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part_path);
+    }
+    result
+}
+
+fn download_verified(
+    info: &UpdateInfo,
+    public_key_b64: &str,
+    part_path: &Path,
+    final_path: &Path,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f32),
+) -> Result<PathBuf> {
+    let response = ureq::get(&info.download_url)
+        .header("User-Agent", "FormatShift-update-download")
+        .call()
+        .map_err(|e| Error::Download(format!("{}: {e}", info.download_url)))?;
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .or(info.length);
+    let mut reader = response.into_body().into_reader();
+    let mut file = std::fs::File::create(part_path)?;
+    let mut buf = [0u8; 65536];
+    let mut received = 0u64;
+    loop {
+        if cancel.load(AtomicOrdering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        received += n as u64;
+        if let Some(t) = total.filter(|t| *t > 0) {
+            on_progress((received as f32 / t as f32).min(1.0));
+        }
+    }
+    drop(file);
+    if let Some(t) = total {
+        if received != t {
+            return Err(Error::UpdateFeed(format!(
+                "incomplete download: {received} of {t} bytes"
+            )));
+        }
+    }
+    let bytes = std::fs::read(part_path)?;
+    verify_package(public_key_b64, info.ed_signature.as_deref(), &bytes)?;
+    std::fs::rename(part_path, final_path)?;
+    on_progress(1.0);
+    Ok(final_path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -396,6 +501,63 @@ mod tests {
     fn fetch_refuses_plain_http() {
         assert!(matches!(
             fetch_appcast("http://example.com/appcast.xml"),
+            Err(Error::UpdateFeed(_))
+        ));
+    }
+
+    fn info_with_url(url: &str) -> UpdateInfo {
+        UpdateInfo {
+            title: "Version 9.9.9".into(),
+            version: "9.9.9".into(),
+            notes_url: None,
+            pub_date: None,
+            download_url: url.into(),
+            length: None,
+            os: None,
+            installer_arguments: None,
+            ed_signature: Some(TEST_SIG.into()),
+        }
+    }
+
+    #[test]
+    fn download_rejects_non_https_url() {
+        let info = info_with_url("http://example.com/FormatShift-Setup.exe");
+        assert!(matches!(
+            download_package(
+                &info,
+                TEST_PUB,
+                Path::new("unused"),
+                &AtomicBool::new(false),
+                &|_| {}
+            ),
+            Err(Error::UpdateFeed(_))
+        ));
+    }
+
+    #[test]
+    fn download_rejects_unsafe_or_missing_file_name() {
+        // Backslash would be a path separator on Windows.
+        let info = info_with_url("https://example.com/bad\\name.exe");
+        assert!(matches!(
+            download_package(
+                &info,
+                TEST_PUB,
+                Path::new("unused"),
+                &AtomicBool::new(false),
+                &|_| {}
+            ),
+            Err(Error::UpdateFeed(_))
+        ));
+        // No file name at all.
+        let info = info_with_url("https://example.com/");
+        assert!(matches!(
+            download_package(
+                &info,
+                TEST_PUB,
+                Path::new("unused"),
+                &AtomicBool::new(false),
+                &|_| {}
+            ),
             Err(Error::UpdateFeed(_))
         ));
     }

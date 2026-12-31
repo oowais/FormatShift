@@ -44,6 +44,8 @@ struct AppView {
     /// UI-only panel state (issue #20 items 3/6): inspector width in px,
     /// drag-resized within 320–480 (default 400).
     inspector_width: f32,
+    /// Issue #12: background update checks enabled (settings toggle).
+    auto_check_updates: bool,
     /// Shell split state (issue #20 item 11): Kit's ResizablePanelGroup
     /// owns the panel widths; AppView observes it to re-render on drags.
     shell_state: Entity<ResizableState>,
@@ -117,6 +119,7 @@ impl AppView {
             theme_mode,
             sidebar_collapsed: prefs.sidebar_collapsed,
             inspector_width: prefs.inspector_width,
+            auto_check_updates: prefs.auto_check_updates,
             shell_state,
             sidebar_expanded_width: 280.,
             command_state,
@@ -137,6 +140,7 @@ impl AppView {
             },
             sidebar_collapsed: self.sidebar_collapsed,
             inspector_width: self.inspector_width,
+            auto_check_updates: self.auto_check_updates,
         };
         let _ = formatshift_appmodel::save_ui_prefs(&prefs);
     }

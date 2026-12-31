@@ -20,6 +20,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub mod update;
+
+pub use update::UpdateState;
+
 /// Displayable state of one job, folded from engine events.
 #[derive(Debug, Clone)]
 pub struct JobView {
@@ -84,6 +88,8 @@ pub struct AppModel {
     download: Option<DownloadTask>,
     download_progress: f32,
     download_error: Option<String>,
+    update_state: UpdateState,
+    update_task: Option<update::UpdateTask>,
 }
 
 impl Default for AppModel {
@@ -107,6 +113,8 @@ impl AppModel {
             download: None,
             download_progress: 0.0,
             download_error: None,
+            update_state: UpdateState::Idle,
+            update_task: None,
         };
         model.refresh_runtime_status();
         model
@@ -471,6 +479,8 @@ pub struct UiPrefs {
     pub sidebar_collapsed: bool,
     /// Inspector width in px; clamped to 320–480 on load.
     pub inspector_width: f32,
+    /// Check for app updates in the background (issue #12).
+    pub auto_check_updates: bool,
 }
 
 impl Default for UiPrefs {
@@ -479,6 +489,7 @@ impl Default for UiPrefs {
             theme: ThemePref::Dark,
             sidebar_collapsed: false,
             inspector_width: 400.0,
+            auto_check_updates: true,
         }
     }
 }
@@ -544,8 +555,8 @@ fn render_ui_prefs(prefs: &UiPrefs) -> String {
         ThemePref::Light => "light",
     };
     format!(
-        "theme = \"{theme}\"\nsidebar_collapsed = {}\ninspector_width = {}\n",
-        prefs.sidebar_collapsed, prefs.inspector_width
+        "theme = \"{theme}\"\nsidebar_collapsed = {}\ninspector_width = {}\nauto_check_updates = {}\n",
+        prefs.sidebar_collapsed, prefs.inspector_width, prefs.auto_check_updates
     )
 }
 
@@ -617,6 +628,11 @@ fn parse_ui_prefs(text: &str) -> Option<UiPrefs> {
                 };
                 prefs.inspector_width = w.clamp(320.0, 480.0);
             }
+            "auto_check_updates" => match value {
+                "true" => prefs.auto_check_updates = true,
+                "false" => prefs.auto_check_updates = false,
+                _ => continue,
+            },
             _ => continue, // unknown key: forward-compatible ignore
         }
         seen_any = true;
@@ -727,6 +743,7 @@ mod tests {
             theme: ThemePref::Light,
             sidebar_collapsed: true,
             inspector_width: 444.0,
+            auto_check_updates: false,
         };
         save_ui_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_ui_prefs_from(&path), prefs);

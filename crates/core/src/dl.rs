@@ -363,10 +363,11 @@ fn basename(name: &str) -> &str {
 /// leaves a partial file at the final destination (which
 /// `component_installed` would trust on the next launch). A stale temp
 /// file is removed at the start of the next attempt.
-/// Issue #21: on Unix, ZIP/7z members get the archive's executable mode
-/// when present and default to 0o755 otherwise, so downloaded runtime
-/// binaries stay spawnable; tar unpack and raw copy preserve modes
-/// themselves.
+/// Issue #21: on Unix, ZIP/7z members get the archive's mode when
+/// present (default 0o755) with the exec bits always set — archives
+/// built on Windows can carry a non-executable mode like 0o644, which
+/// would leave downloaded runtime binaries unspawnable. Tar unpack and
+/// raw copy preserve modes themselves.
 pub fn extract_member(
     archive: &Path,
     kind: ArchiveKind,
@@ -494,7 +495,10 @@ pub fn extract_member(
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
+            // Issue #21: always set the exec bits — archives built on
+            // Windows can carry a non-executable mode (e.g. 0o644),
+            // which would leave the runtime binary unspawnable.
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode | 0o111))
                 .map_err(Error::Io)?;
         }
         #[cfg(not(unix))]
@@ -819,8 +823,9 @@ mod tests {
             &cancel,
         )
         .expect("extract zip");
-        // Issue #21: the fixture carries no Unix mode, so the default
-        // 0o755 applies and the binary stays spawnable.
+        // Issue #21: the fixture carries a non-executable mode (built on
+        // Windows), and the exec bits must still be set so the binary
+        // stays spawnable.
         let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
         assert!(mode & 0o111 != 0, "exec bit set, mode {mode:o}");
         let _ = std::fs::remove_dir_all(&dir);

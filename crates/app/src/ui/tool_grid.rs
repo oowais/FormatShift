@@ -105,7 +105,7 @@ impl AppView {
                             .font_weight(FontWeight::BOLD)
                             .child(heading),
                     )
-                    .child(self.render_search_box()),
+                    .child(self.render_search_box(cx)),
             )
             .child(self.render_convert_picker(cx))
             .child(scroll)
@@ -479,9 +479,9 @@ impl AppView {
             )
     }
 
-    fn render_search_box(&self) -> impl IntoElement {
-        // Text-input wiring (focus, Ctrl+K, keystrokes) is the next
-        // iteration; the box already reflects model state.
+    fn render_search_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Issue #20 item 12: the box opens the Ctrl+K command palette;
+        // it already reflects model state.
         let t = theme::tokens(self.theme_mode);
         let text = if self.model.search().is_empty() {
             "Search, like \"mov to mp4\"   (Ctrl K)".to_string()
@@ -498,6 +498,11 @@ impl AppView {
             .border_color(t.border)
             .text_sm()
             .text_color(t.text_muted)
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.focus_ring))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_command_palette(window, cx);
+            }))
             .child(text)
     }
 }

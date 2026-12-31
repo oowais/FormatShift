@@ -12,7 +12,7 @@
 
 use crate::AppView;
 use crate::ui::theme;
-use gpui::{Context, IntoElement, Pixels, div, prelude::*, px};
+use gpui::{Context, IntoElement, KeyDownEvent, Pixels, div, prelude::*, px};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 
 impl AppView {
@@ -28,9 +28,19 @@ impl AppView {
         let center = self.render_center(cx);
         let inspector = self.render_detail(cx);
         let view = cx.entity().downgrade();
+        // Issue #20 item 12: modal command palette above the shell.
+        let palette = self.command_open.then(|| self.render_command_palette(cx));
 
         div()
             .relative()
+            .id("shell-root")
+            .track_focus(&self.shell_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // Ctrl+K toggles the palette from anywhere in the window.
+                if event.keystroke.modifiers.control && event.keystroke.key.as_str() == "k" {
+                    this.toggle_command_palette(window, cx);
+                }
+            }))
             .size_full()
             .bg(t.bg)
             .text_color(t.text)
@@ -83,5 +93,6 @@ impl AppView {
                     ),
             )
             .children(self.render_runtime_dialog(cx))
+            .children(palette)
     }
 }

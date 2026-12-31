@@ -4,6 +4,7 @@
 
 pub mod theme;
 pub(crate) mod assets;
+mod command_palette;
 mod detail_panel;
 mod runtime_dialog;
 mod shell;

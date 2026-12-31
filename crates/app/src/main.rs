@@ -22,6 +22,7 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
 };
+use gpui_kit::component::command::CommandState;
 use gpui_kit::component::resizable::ResizableState;
 
 /// State of one convert-picker combobox (maintainer request: cascading
@@ -64,6 +65,12 @@ struct AppView {
     shell_state: Entity<ResizableState>,
     /// Last expanded sidebar width, for Ctrl+B snap-back after a drag.
     sidebar_expanded_width: f32,
+    /// Ctrl+K command palette (issue #20 item 12): interaction state and
+    /// open flag are UI-only; Kit's CommandState owns query/selection.
+    command_state: Entity<CommandState>,
+    command_open: bool,
+    /// Focus return target for when the palette closes.
+    shell_focus: FocusHandle,
     /// Convert picker comboboxes (from = input format, to = output).
     picker_from: ComboboxState,
     picker_to: ComboboxState,
@@ -108,6 +115,33 @@ impl AppView {
         });
         self.persist_ui_prefs();
         cx.notify();
+    }
+
+    /// Ctrl+K command palette (issue #20 item 12). Opening clears the
+    /// previous query and moves focus to the palette's search field;
+    /// closing returns focus to the shell so Tab/arrows keep working.
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_open = true;
+        let state = self.command_state.clone();
+        state.update(cx, |state, state_cx| {
+            state.set_query("", window, state_cx);
+            state.focus(window, state_cx);
+        });
+        cx.notify();
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_open = false;
+        window.focus(&self.shell_focus, cx);
+        cx.notify();
+    }
+
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command_open {
+            self.close_command_palette(window, cx);
+        } else {
+            self.open_command_palette(window, cx);
+        }
     }
 
     /// Drag-end sync from the shell (issue #20 item 11). Kit fires
@@ -168,7 +202,11 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                move |_, cx| {
+                move |window, cx| {
+                    // Issue #20 item 12: the palette's interaction state
+                    // is a view-level entity; CommandState::new needs the
+                    // window for its query input.
+                    let command_state = cx.new(|cx| CommandState::new(window, cx));
                     cx.new(|cx| {
                         // Issue #20 item 11: panel widths live in Kit's
                         // ResizableState; observing it re-renders the view
@@ -182,6 +220,9 @@ fn main() {
                             inspector_width: prefs.inspector_width,
                             shell_state,
                             sidebar_expanded_width: 280.,
+                            command_state,
+                            command_open: false,
+                            shell_focus: cx.focus_handle(),
                             picker_from: ComboboxState::new(cx.focus_handle()),
                             picker_to: ComboboxState::new(cx.focus_handle()),
                         }

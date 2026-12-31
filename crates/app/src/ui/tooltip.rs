@@ -1,35 +1,11 @@
-//! Shared tooltip helper. GPUI tooltips are views: `AnyView` wraps an
-//! entity, so the content is a small `Render` impl built per hover.
+//! Tooltip builder for GPUI's native `.tooltip(...)` slot (issue #20
+//! item 13). Content is Kit's `Tooltip`, styled from the mapped global
+//! theme — the custom tooltip view and its per-call ThemeTokens are
+//! removed now that Kit has component parity.
 
-use crate::ui::theme::ThemeTokens;
-use gpui::{div, prelude::*, AnyView, App, AppContext, Context, IntoElement, Render, Window};
+use gpui::{AnyView, App, Window};
+use gpui_kit::component::tooltip::Tooltip;
 
-struct Tooltip {
-    text: String,
-    tokens: ThemeTokens,
-}
-
-impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.tokens;
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(t.surface)
-            .border_1()
-            .border_color(t.border)
-            .text_xs()
-            .text_color(t.text)
-            .child(self.text.clone())
-    }
-}
-
-pub(crate) fn tooltip(text: String, t: ThemeTokens) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, app| {
-        AnyView::from(app.new(|_| Tooltip {
-            text: text.clone(),
-            tokens: t,
-        }))
-    }
+pub(crate) fn tooltip(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }

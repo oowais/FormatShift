@@ -85,7 +85,6 @@ impl AppView {
                     .opacity(0.7)
                     .tooltip(tooltip(
                         "File picking — planned, not implemented yet".to_string(),
-                        t,
                     ))
                     .child(
                         div()
@@ -216,7 +215,6 @@ impl AppView {
                             .opacity(0.5)
                             .tooltip(tooltip(
                                 "Output destination — planned, not implemented yet".to_string(),
-                                t,
                             ))
                             .child("Change"),
                     );

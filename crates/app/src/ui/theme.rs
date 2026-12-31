@@ -157,6 +157,28 @@ pub fn apply_kit_theme(mode: ThemeMode, cx: &mut gpui::App) {
         c.sidebar_accent_foreground = t.selection_text.into();
         c.sidebar_primary = t.primary.into();
         c.sidebar_primary_foreground = t.on_primary.into();
+        // Item 13 mapping completion. Feedback fills take a readable
+        // foreground: the dark palette's error/ok are light fills, so
+        // they get dark text; the light palette's are dark fills and
+        // keep white. Button_* and warning/info fields keep Kit's
+        // defaults — they fall back to the mapped primary/danger/
+        // success roles and the dark-mode load already suits them.
+        let feedback_fg = match mode {
+            ThemeMode::Dark => t.bg,
+            ThemeMode::Light => t.on_primary,
+        };
+        c.danger = t.error.into();
+        c.danger_hover = t.error.into();
+        c.danger_active = t.error.into();
+        c.danger_foreground = feedback_fg.into();
+        c.success = t.ok.into();
+        c.success_hover = t.ok.into();
+        c.success_active = t.ok.into();
+        c.success_foreground = feedback_fg.into();
+        c.caret = t.focus_ring.into();
+        c.list_hover = t.surface_hover.into();
+        c.list_active = t.selection_soft.into();
+        c.list_active_border = t.border.into();
     });
 }
 

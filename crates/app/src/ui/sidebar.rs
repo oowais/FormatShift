@@ -249,7 +249,7 @@ impl AppView {
                     .size(px(16.))
                     .text_color(t.text_muted),
             )
-            .tooltip(tooltip(action_text.to_string(), t))
+            .tooltip(tooltip(action_text.to_string()))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_sidebar(window, cx);
             }));
@@ -314,7 +314,7 @@ impl AppView {
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
             .child(icon(theme_icon, 18., t.text_muted))
-            .tooltip(tooltip(format!("Theme: {mode_label} (click to toggle)"), t))
+            .tooltip(tooltip(format!("Theme: {mode_label} (click to toggle)")))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.theme_mode = match this.theme_mode {
                     ThemeMode::Dark => ThemeMode::Light,
@@ -338,7 +338,6 @@ impl AppView {
             .child(icon("icons/settings.svg", 18., t.text_muted))
             .tooltip(tooltip(
                 "Settings — planned, not implemented yet".to_string(),
-                t,
             ));
         div()
             .flex()
@@ -406,7 +405,7 @@ impl AppView {
                     .when(!collapsed, |d| {
                         d.child(div().text_xs().text_color(t.text_muted).child(label))
                     })
-                    .tooltip(tooltip(format!("{label}: {status_text}"), t))
+                    .tooltip(tooltip(format!("{label}: {status_text}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if matches!(
                             this.model.runtime_status(kind),

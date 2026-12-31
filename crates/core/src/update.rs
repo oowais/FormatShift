@@ -172,6 +172,18 @@ fn os_matches(os: Option<&str>) -> bool {
     matches!(os, None | Some("windows") | Some("windows-x64"))
 }
 
+/// Validates a pinned public key: base64, exactly 32 bytes, and a
+/// usable Ed25519 verifying key. Lets the app fail fast on a
+/// misconfigured key instead of at first update.
+pub fn validate_public_key(public_key_b64: &str) -> Result<VerifyingKey> {
+    let invalid = || Error::UpdateSignatureInvalid;
+    let pub_bytes = STANDARD
+        .decode(public_key_b64.trim())
+        .map_err(|_| invalid())?;
+    let pub_bytes: [u8; 32] = pub_bytes.try_into().map_err(|_| invalid())?;
+    VerifyingKey::from_bytes(&pub_bytes).map_err(|_| invalid())
+}
+
 /// Verifies an downloaded update package against the pinned public key.
 ///
 /// Fail-closed: a missing signature, malformed base64, a wrong key, or any
@@ -183,17 +195,11 @@ pub fn verify_package(
 ) -> Result<()> {
     let signature_b64 = signature_b64.ok_or(Error::UpdateUnsigned)?;
     let invalid = || Error::UpdateSignatureInvalid;
-
-    let pub_bytes = STANDARD
-        .decode(public_key_b64.trim())
-        .map_err(|_| invalid())?;
-    let pub_bytes: [u8; 32] = pub_bytes.try_into().map_err(|_| invalid())?;
+    let key = validate_public_key(public_key_b64)?;
     let sig_bytes = STANDARD
         .decode(signature_b64.trim())
         .map_err(|_| invalid())?;
     let sig_bytes: [u8; 64] = sig_bytes.try_into().map_err(|_| invalid())?;
-
-    let key = VerifyingKey::from_bytes(&pub_bytes).map_err(|_| invalid())?;
     let signature = Signature::from_bytes(&sig_bytes);
     key.verify_strict(file_bytes, &signature)
         .map_err(|_| invalid())
@@ -445,6 +451,20 @@ mod tests {
     #[test]
     fn verifies_official_tool_vector() {
         verify_package(TEST_PUB, Some(TEST_SIG), &test_payload()).unwrap();
+    }
+
+    #[test]
+    fn validates_public_keys() {
+        assert!(validate_public_key(TEST_PUB).is_ok());
+        assert!(matches!(
+            validate_public_key("!!!not-base64!!!"),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+        // Valid base64 but wrong length.
+        assert!(matches!(
+            validate_public_key("AAAA"),
+            Err(Error::UpdateSignatureInvalid)
+        ));
     }
 
     #[test]

@@ -12,8 +12,8 @@
 
 use crate::ui::theme;
 use crate::AppView;
-use gpui_kit::{div, prelude::*, px, Context, IntoElement, KeyDownEvent, Pixels};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::{div, prelude::*, px, Context, IntoElement, KeyDownEvent, Pixels};
 
 impl AppView {
     pub(crate) fn render_shell(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

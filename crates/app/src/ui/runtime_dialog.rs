@@ -9,8 +9,8 @@
 use crate::ui::theme;
 use crate::AppView;
 use formatshift_appmodel::{DialogPhase, RuntimeKind};
-use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement, WeakEntity};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement, WeakEntity};
 use std::time::Duration;
 
 impl AppView {

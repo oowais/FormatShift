@@ -17,11 +17,11 @@ use crate::ui::theme;
 use crate::ui::tooltip::tooltip;
 use crate::AppView;
 use formatshift_core::types::OptionValue;
-use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
 impl AppView {
     pub(crate) fn render_detail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

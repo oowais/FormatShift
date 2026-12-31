@@ -18,11 +18,11 @@ use crate::ui::tooltip::tooltip;
 use crate::AppView;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
-use gpui_kit::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement, KeyDownEvent};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem,
 };
 use gpui_kit::component::Icon;
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement, KeyDownEvent};
 
 /// One navigable sidebar row.
 #[derive(Clone)]

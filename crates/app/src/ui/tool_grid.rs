@@ -17,10 +17,10 @@ use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
 use crate::AppView;
 use formatshift_core::types::{Category, Tool};
-use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::label::Label;
+use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
 impl AppView {
     pub(crate) fn render_center(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

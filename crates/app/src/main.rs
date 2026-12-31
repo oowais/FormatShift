@@ -18,14 +18,14 @@
 mod ui;
 
 use formatshift_appmodel::{AppModel, ThemePref};
-use gpui_kit::{
-    prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
-    Window, WindowBounds, WindowOptions,
-};
 use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
 use gpui_kit::component::command::CommandState;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::{
+    prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
+    Window, WindowBounds, WindowOptions,
+};
 
 /// Convert picker state (issue #20 item 12b): Kit Combobox over the
 /// registry's format lists. UI-only state; the cascade and tool
@@ -335,9 +335,9 @@ fn print_tool_tree() {
 mod tests {
     use super::*;
     use formatshift_appmodel::UiPrefs;
-    use gpui_kit::{Hsla, TestAppContext, VisualTestContext};
     use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
     use gpui_kit::component::IndexPath;
+    use gpui_kit::{Hsla, TestAppContext, VisualTestContext};
 
     fn test_view(cx: &mut TestAppContext) -> (Entity<AppView>, &mut VisualTestContext) {
         cx.update(|cx| {

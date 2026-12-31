@@ -12,9 +12,9 @@ use crate::ui::theme;
 use crate::AppView;
 use formatshift_core::registry::tools_by_category;
 use formatshift_core::types::Category;
-use gpui_kit::{div, prelude::*, px, Context, IntoElement};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem};
 use gpui_kit::component::{Icon, IndexPath};
+use gpui_kit::{div, prelude::*, px, Context, IntoElement};
 
 /// One palette row before Kit rendering. Kept separate from
 /// `CommandItem` so `on_confirm` can resolve an `IndexPath` back to a

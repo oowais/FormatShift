@@ -3,8 +3,8 @@
 //! theme — the custom tooltip view and its per-call ThemeTokens are
 //! removed now that Kit has component parity.
 
-use gpui_kit::{AnyView, App, Window};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{AnyView, App, Window};
 
 pub(crate) fn tooltip(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)

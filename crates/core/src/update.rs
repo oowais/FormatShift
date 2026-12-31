@@ -44,6 +44,7 @@ pub struct UpdateInfo {
 /// Fetches an appcast over HTTPS. Plain HTTP URLs are refused: an
 /// intermediary could otherwise replace the feed and the download URL.
 pub fn fetch_appcast(url: &str) -> Result<String> {
+    crate::dl::ensure_crypto_provider();
     if !url.starts_with("https://") {
         return Err(Error::UpdateFeed(format!(
             "refusing non-HTTPS appcast URL: {url}"
@@ -217,6 +218,7 @@ pub fn download_package(
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f32),
 ) -> Result<PathBuf> {
+    crate::dl::ensure_crypto_provider();
     if !info.download_url.starts_with("https://") {
         return Err(Error::UpdateFeed(format!(
             "refusing non-HTTPS download URL: {}",
@@ -523,6 +525,42 @@ mod tests {
             fetch_appcast("http://example.com/appcast.xml"),
             Err(Error::UpdateFeed(_))
         ));
+    }
+
+    #[test]
+    fn updater_entries_install_the_tls_provider() {
+        // Regression (found on the installed v0.1.3 app): the updater
+        // called ureq without installing a rustls CryptoProvider, so
+        // every request failed with "No CryptoProvider for Rustls".
+        // Offline proof: the http:// URLs below are rejected right
+        // after provider setup, and the process default must exist.
+        let _ = fetch_appcast("http://example.com/appcast.xml");
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+
+        let info = info_with_url("http://example.com/FormatShift-Setup.exe");
+        let _ = download_package(
+            &info,
+            TEST_PUB,
+            Path::new("unused"),
+            &AtomicBool::new(false),
+            &|_| {},
+        );
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
+
+    /// Manual live check, never run in CI: proves the TLS setup and
+    /// parsing work against the real published feed. Run with:
+    /// cargo test -p formatshift-core live_feed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_feed_fetch_parses() {
+        let xml = fetch_appcast(
+            "https://github.com/oowais/FormatShift/releases/latest/download/appcast.xml",
+        )
+        .unwrap();
+        let items = parse_appcast(&xml).unwrap();
+        assert!(!items.is_empty());
+        println!("live feed offers version {}", items[0].version);
     }
 
     fn info_with_url(url: &str) -> UpdateInfo {

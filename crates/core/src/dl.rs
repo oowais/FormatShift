@@ -236,12 +236,15 @@ pub fn component_installed(component: &Component) -> bool {
     component.files.iter().all(|f| dir.join(f.dest).is_file())
 }
 
-/// Install the ring crypto provider for rustls once. `default_provider` is
+/// Install the ring crypto provider for rustls once, for every HTTPS
+/// user of this crate (runtime downloads and the updater). `ureq` is
+/// built with `rustls-no-provider`, so without this each request fails
+/// with "No CryptoProvider for Rustls". `default_provider` is
 /// deprecated in rustls 0.23.48+ only because ring lacks post-quantum
 /// algorithms — classical TLS is unaffected, and ring avoids the cmake
 /// build requirement of aws-lc.
 #[allow(deprecated)]
-fn ensure_crypto_provider() {
+pub fn ensure_crypto_provider() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

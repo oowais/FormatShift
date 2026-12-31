@@ -112,6 +112,85 @@ jobs:
             Set-Content -Path ($_.FullName + '.sha256') -Value "$hash  $($_.Name)" -Encoding ascii
           }
 
+      # Issue #12: sign the installer and build the appcast the app's
+      # updater reads (custom chip client, no WinSparkle DLL in the
+      # app). The Ed25519 private key comes from the UPDATE_SIGNING_KEY
+      # Actions secret, generated locally with
+      # packaging/generate-update-key.ps1 — it is never committed.
+      # Fail-closed: a tag release without the secret, or whose
+      # signature does not verify against the public key pinned in the
+      # app, aborts instead of publishing an unverifiable update.
+      - name: Sign installer and build appcast
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            throw "UPDATE_SIGNING_KEY secret is not set. Run packaging/generate-update-key.ps1 locally, add the private key as the UPDATE_SIGNING_KEY Actions secret, and pin the public key in crates/appmodel/src/update.rs."
+          }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
+          $setup = "packaging\out\FormatShift-$version-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer not found: $setup" }
+
+          # Official winsparkle-tool, pinned and SHA256-verified.
+          $zipSha = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
+          $zipUri = 'https://github.com/vslavik/winsparkle/releases/download/v0.9.4/WinSparkle-0.9.4.zip'
+          $work = "$env:RUNNER_TEMP\winsparkle"
+          $zip = "$work\WinSparkle-0.9.4.zip"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          Invoke-WebRequest -Uri $zipUri -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($actual -ne $zipSha) { throw "SHA256 MISMATCH for WinSparkle tools: $actual" }
+          Expand-Archive -Path $zip -DestinationPath $work -Force
+          $tool = "$work\WinSparkle-0.9.4\bin\winsparkle-tool.exe"
+
+          # The private key lives in a temp file outside the workspace
+          # and is deleted right after signing.
+          $keyFile = "$env:RUNNER_TEMP\update-key-private.txt"
+          Set-Content -Path $keyFile -Value $env:UPDATE_SIGNING_KEY.Trim() -Encoding ascii -NoNewline
+          try {
+            $sig = (& $tool sign --private-key-file $keyFile (Resolve-Path $setup).Path | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $sig) { throw "winsparkle-tool sign failed: $sig" }
+          } finally {
+            Remove-Item -Force $keyFile -ErrorAction SilentlyContinue
+          }
+
+          # Cross-check: the signature must verify against the public
+          # key pinned in the app source, or the secret and the app key
+          # do not match and users could never install this update.
+          $pub = (Select-String -Path crates\appmodel\src\update.rs -Pattern 'UPDATE_PUBLIC_KEY: &str = "([^"]+)"').Matches.Groups[1].Value
+          & $tool verify --public-key $pub --signature $sig (Resolve-Path $setup).Path
+          if ($LASTEXITCODE -ne 0) {
+            throw "Signature does not verify against the pinned UPDATE_PUBLIC_KEY. The UPDATE_SIGNING_KEY secret and the app public key do not match."
+          }
+
+          $length = (Get-Item $setup).Length
+          $url = "https://github.com/oowais/FormatShift/releases/download/v$version/FormatShift-$version-Setup.exe"
+          $notes = "https://github.com/oowais/FormatShift/releases/tag/v$version"
+          $pubDate = (Get-Date).ToUniversalTime().ToString('R')
+          $appcast = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>FormatShift appcast</title>
+    <description>FormatShift Windows updates</description>
+    <language>en</language>
+    <item>
+      <title>FormatShift $version</title>
+      <sparkle:version>$version</sparkle:version>
+      <sparkle:releaseNotesLink>$notes</sparkle:releaseNotesLink>
+      <pubDate>$pubDate</pubDate>
+      <enclosure url="$url" length="$length" type="application/octet-stream" sparkle:os="windows-x64" sparkle:installerArguments="/SILENT /SP- /NOICONS" sparkle:edSignature="$sig" />
+    </item>
+  </channel>
+</rss>
+"@
+          # Pure ASCII content: no BOM, no encoding surprises for the parser.
+          Set-Content -Path "packaging\out\appcast.xml" -Value $appcast -Encoding ascii
+          Write-Host "appcast.xml written for v$version ($length bytes, signature verified)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: formatshift-windows-${{ github.ref_name }}

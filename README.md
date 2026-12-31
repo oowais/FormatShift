@@ -11,11 +11,11 @@ uploaded, and originals are never modified.
 > implemented and covered by integration tests. The desktop app (GPUI Kit:
 > sidebar, responsive grid, inspector, Ctrl+K command palette, cascading
 > format picker, dark/light themes) is implemented, with the conversion
-> flow wired end to end: file picking, options, output destination, job
-> progress, and runtime-consent gating. Packaging (Inno Setup, AppImage,
-> portable ZIP) and the signed Windows auto-updater are done. Remaining:
-> drag-and-drop file input, non-segmented option editors (sliders, text,
-> time ranges, aspect), and periodic update checks.
+> flow wired end to end: file picking (click to browse or drag-and-drop),
+> options, output destination, job progress, and runtime-consent gating.
+> Packaging (Inno Setup, AppImage, portable ZIP) and the signed Windows
+> auto-updater are done. Remaining: non-segmented option editors
+> (sliders, text, time ranges, aspect), and periodic update checks.
 
 ## Build
 

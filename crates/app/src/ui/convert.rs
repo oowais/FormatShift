@@ -27,8 +27,8 @@ impl AppView {
             multiple,
             prompt: Some(prompt.into()),
         });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
+        cx.spawn(async move |this, cx| match rx.await {
+            Ok(Ok(Some(paths))) => {
                 // Single-input tools keep only the first path even if the
                 // platform dialog returned several.
                 let paths: Vec<_> = if multiple {
@@ -39,6 +39,17 @@ impl AppView {
                 let _ = this.update(cx, |view, cx| {
                     view.model.set_input_files(paths);
                     cx.notify();
+                });
+            }
+            Ok(Ok(None)) => {} // user cancelled the dialog
+            Ok(Err(e)) => {
+                let _ = this.update(cx, |view, cx| {
+                    view.picker_error(format!("File dialog failed: {e}"), cx)
+                });
+            }
+            Err(_) => {
+                let _ = this.update(cx, |view, cx| {
+                    view.picker_error("File dialog closed unexpectedly".to_string(), cx)
                 });
             }
         })
@@ -53,8 +64,8 @@ impl AppView {
             multiple: false,
             prompt: Some("Choose output folder".into()),
         });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
+        cx.spawn(async move |this, cx| match rx.await {
+            Ok(Ok(Some(paths))) => {
                 if let Some(dir) = paths.into_iter().next() {
                     let _ = this.update(cx, |view, cx| {
                         view.model.set_output_dir(Some(dir));
@@ -62,8 +73,54 @@ impl AppView {
                     });
                 }
             }
+            Ok(Ok(None)) => {} // user cancelled the dialog
+            Ok(Err(e)) => {
+                let _ = this.update(cx, |view, cx| {
+                    view.picker_error(format!("Folder dialog failed: {e}"), cx)
+                });
+            }
+            Err(_) => {
+                let _ = this.update(cx, |view, cx| {
+                    view.picker_error("Folder dialog closed unexpectedly".to_string(), cx)
+                });
+            }
         })
         .detach();
+    }
+
+    /// Stage files from an OS drag-and-drop. GPUI routes external file
+    /// drops through its internal drag-and-drop system with an
+    /// `ExternalPaths` payload; the panel's drop zone receives them via
+    /// `on_drop`. Folders are rejected; single-input tools keep the first
+    /// file only.
+    pub(crate) fn stage_dropped_files(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let multiple = self
+            .model
+            .selected_tool()
+            .map(|t| t.accepts_multi_input())
+            .unwrap_or(false);
+        let mut files: Vec<_> = paths.into_iter().filter(|p| p.is_file()).collect();
+        if !multiple {
+            files.truncate(1);
+        }
+        if files.is_empty() {
+            self.model.set_submit_error(Some(
+                "No files in the drop — drop files, not folders".to_string(),
+            ));
+        } else {
+            self.model.set_input_files(files);
+        }
+        cx.notify();
+    }
+
+    /// Surface a picker failure in the panel instead of failing silently.
+    fn picker_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.model.set_submit_error(Some(message));
+        cx.notify();
     }
 
     /// Gate on runtime availability, then submit the staged files. When a

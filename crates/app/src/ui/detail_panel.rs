@@ -69,7 +69,7 @@ impl AppView {
                     .unwrap_or_default();
                 let file_summary = if files.is_empty() {
                     format!(
-                        "Choose {format} file{}",
+                        "Drop {format} file{} here",
                         if tool.accepts_multi_input() { "s" } else { "" }
                     )
                 } else {
@@ -99,6 +99,14 @@ impl AppView {
                         .gap_2()
                         .cursor_pointer()
                         .hover(|s| s.border_color(t.text_muted))
+                        // OS file drops arrive as GPUI drag-and-drop with an
+                        // ExternalPaths payload (conversion-flow wiring).
+                        .can_drop(|payload, _, _| payload.is::<gpui_kit::ExternalPaths>())
+                        .on_drop::<gpui_kit::ExternalPaths>(cx.listener(
+                            |this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                                this.stage_dropped_files(paths.paths().to_vec(), cx);
+                            },
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_input_files(cx)))
                         .child(
                             div()
@@ -119,9 +127,9 @@ impl AppView {
                         .child(div().text_sm().text_color(t.text).child(file_summary))
                         .child(div().text_xs().text_color(t.text_muted).child(
                             if files.is_empty() {
-                                "click to browse"
+                                "or click to browse"
                             } else {
-                                "click to change"
+                                "drop or click to replace"
                             },
                         ));
                 let clear = div()

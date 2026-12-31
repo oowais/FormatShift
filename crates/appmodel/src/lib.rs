@@ -254,6 +254,11 @@ impl AppModel {
         self.submit_error.as_deref()
     }
 
+    /// Set a user-visible error message (picker failures, drop rejections).
+    pub fn set_submit_error(&mut self, error: Option<String>) {
+        self.submit_error = error;
+    }
+
     /// Submit the staged files for the selected tool. On success the staged
     /// files are consumed; on failure they stay staged and the readable
     /// error is available via `submit_error`.

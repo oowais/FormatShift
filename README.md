@@ -10,7 +10,12 @@ uploaded, and originals are never modified.
 > video-to-frames and the AI upscaler (2x/4x, offline via Vulkan) are
 > implemented and covered by integration tests. The desktop app (GPUI Kit:
 > sidebar, responsive grid, inspector, Ctrl+K command palette, cascading
-> format picker, dark/light themes) is implemented; packaging is next.
+> format picker, dark/light themes) is implemented, with the conversion
+> flow wired end to end: file picking, options, output destination, job
+> progress, and runtime-consent gating. Packaging (Inno Setup, AppImage,
+> portable ZIP) and the signed Windows auto-updater are done. Remaining:
+> drag-and-drop file input, non-segmented option editors (sliders, text,
+> time ranges, aspect), and periodic update checks.
 
 ## Build
 

@@ -4,6 +4,7 @@
 
 pub(crate) mod assets;
 mod command_palette;
+mod convert;
 mod detail_panel;
 mod runtime_dialog;
 mod shell;

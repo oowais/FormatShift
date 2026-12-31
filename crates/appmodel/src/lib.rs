@@ -24,6 +24,27 @@ pub mod update;
 
 pub use update::UpdateState;
 
+/// Runtimes a tool needs for the given option values (conversion-flow
+/// gating): FFmpeg when the tool declares capabilities, the AI upscaler
+/// when its "upscale" option is on. Empty = runs fully offline.
+pub fn required_runtimes(tool: &Tool, options: &Options) -> Vec<RuntimeKind> {
+    let mut needed = Vec::new();
+    if !formatshift_core::runtime::required_caps(tool).is_empty() {
+        needed.push(RuntimeKind::Ffmpeg);
+    }
+    let upscale = options
+        .get("upscale")
+        .and_then(|v| match v {
+            OptionValue::Choice(c) => Some(c.as_str()),
+            _ => None,
+        })
+        .unwrap_or("none");
+    if upscale != "none" {
+        needed.push(RuntimeKind::Upscaler);
+    }
+    needed
+}
+
 /// Displayable state of one job, folded from engine events.
 #[derive(Debug, Clone)]
 pub struct JobView {
@@ -82,6 +103,10 @@ pub struct AppModel {
     option_overrides: BTreeMap<String, Options>,
     jobs: BTreeMap<u64, JobView>,
     output_dir: Option<PathBuf>,
+    /// Input files staged for the next submission (conversion-flow wiring).
+    input_files: Vec<PathBuf>,
+    /// Readable error from the last submission attempt.
+    submit_error: Option<String>,
     ffmpeg_status: RuntimeStatus,
     upscaler_status: RuntimeStatus,
     dialog: Option<RuntimeKind>,
@@ -107,6 +132,8 @@ impl AppModel {
             option_overrides: BTreeMap::new(),
             jobs: BTreeMap::new(),
             output_dir: None,
+            input_files: Vec::new(),
+            submit_error: None,
             ffmpeg_status: RuntimeStatus::Missing,
             upscaler_status: RuntimeStatus::Missing,
             dialog: None,
@@ -167,6 +194,9 @@ impl AppModel {
 
     pub fn select_tool(&mut self, tool_id: Option<&str>) {
         self.selected = tool_id.map(str::to_string);
+        // Staged inputs belong to the previous tool's formats.
+        self.input_files.clear();
+        self.submit_error = None;
     }
 
     pub fn selected_tool(&self) -> Option<&'static Tool> {
@@ -202,6 +232,44 @@ impl AppModel {
 
     pub fn output_dir(&self) -> Option<&PathBuf> {
         self.output_dir.as_ref()
+    }
+
+    // -- Conversion input staging (conversion-flow wiring) ------------------
+
+    /// Stage input files for the next submission; clears any prior error.
+    pub fn set_input_files(&mut self, files: Vec<PathBuf>) {
+        self.input_files = files;
+        self.submit_error = None;
+    }
+
+    pub fn input_files(&self) -> &[PathBuf] {
+        &self.input_files
+    }
+
+    pub fn clear_input_files(&mut self) {
+        self.input_files.clear();
+    }
+
+    pub fn submit_error(&self) -> Option<&str> {
+        self.submit_error.as_deref()
+    }
+
+    /// Submit the staged files for the selected tool. On success the staged
+    /// files are consumed; on failure they stay staged and the readable
+    /// error is available via `submit_error`.
+    pub fn submit_staged(&mut self, engine: &Engine) -> Result<u64> {
+        let inputs = self.input_files.clone();
+        match self.submit(engine, &inputs) {
+            Ok(id) => {
+                self.input_files.clear();
+                self.submit_error = None;
+                Ok(id)
+            }
+            Err(e) => {
+                self.submit_error = Some(e.to_string());
+                Err(e)
+            }
+        }
     }
 
     // -- Jobs ---------------------------------------------------------------
@@ -647,6 +715,69 @@ fn parse_ui_prefs(text: &str) -> Option<UiPrefs> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_runtimes_match_tool_caps_and_upscale_option() {
+        let ffmpeg_tool = find_tool("mov-to-mp4").unwrap();
+        assert_eq!(
+            required_runtimes(ffmpeg_tool, &Options::new()),
+            vec![RuntimeKind::Ffmpeg]
+        );
+
+        // A tool with no declared capabilities and no upscale option needs
+        // nothing; find one dynamically so the test tracks the registry.
+        let offline = tools()
+            .iter()
+            .find(|t| {
+                formatshift_core::runtime::required_caps(t).is_empty()
+                    && !t.options.iter().any(|s| s.id() == "upscale")
+            })
+            .expect("some tool runs fully offline");
+        assert!(required_runtimes(offline, &Options::new()).is_empty());
+
+        // The upscale option adds the upscaler runtime on top.
+        let resizer = find_tool("image-resizer").unwrap();
+        let mut options = Options::new();
+        options.insert("upscale".to_string(), OptionValue::Choice("2x".to_string()));
+        assert!(required_runtimes(resizer, &options).contains(&RuntimeKind::Upscaler));
+        assert!(!required_runtimes(resizer, &Options::new()).contains(&RuntimeKind::Upscaler));
+    }
+
+    #[test]
+    fn submit_staged_validates_and_consumes_inputs() {
+        let (engine, _rx) = Engine::new(1);
+        let mut model = AppModel::new();
+
+        // No tool selected: readable error, files stay staged.
+        model.set_input_files(vec![PathBuf::from("a.mov")]);
+        assert!(model.submit_staged(&engine).is_err());
+        assert!(model.submit_error().is_some());
+
+        // Switching tools clears staged inputs.
+        model.select_tool(Some("mov-to-mp4"));
+        assert!(model.input_files().is_empty());
+
+        // Wrong extension for the tool.
+        let dir = std::env::temp_dir();
+        let bad = dir.join("formatshift-submit-test.txt");
+        std::fs::write(&bad, b"x").unwrap();
+        model.set_input_files(vec![bad.clone()]);
+        assert!(model.submit_staged(&engine).is_err());
+        assert!(model.submit_error().unwrap().contains("does not accept"));
+
+        // Valid input: queued, consumed, no error.
+        let tool = find_tool("mov-to-mp4").unwrap();
+        let good = dir.join(format!("formatshift-submit-test.{}", tool.input_formats[0]));
+        std::fs::write(&good, b"x").unwrap();
+        model.set_input_files(vec![good.clone()]);
+        let id = model.submit_staged(&engine).unwrap();
+        assert!(model.input_files().is_empty());
+        assert!(model.submit_error().is_none());
+        assert_eq!(model.job(id).unwrap().status, JobStatus::Queued);
+        engine.cancel(id);
+        std::fs::remove_file(&bad).ok();
+        std::fs::remove_file(&good).ok();
+    }
 
     #[test]
     fn search_matches_title_id_and_formats() {

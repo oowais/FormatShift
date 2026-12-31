@@ -18,6 +18,7 @@
 mod ui;
 
 use formatshift_appmodel::{AppModel, ThemePref};
+use formatshift_core::engine::{Engine, EngineEvent};
 use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
 use gpui_kit::component::command::CommandState;
 use gpui_kit::component::resizable::ResizableState;
@@ -26,6 +27,7 @@ use gpui_kit::{
     prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
     Window, WindowBounds, WindowOptions,
 };
+use std::sync::mpsc::Receiver;
 
 /// Convert picker state (issue #20 item 12b): Kit Combobox over the
 /// registry's format lists. UI-only state; the cascade and tool
@@ -49,6 +51,11 @@ struct AppView {
     /// Issue #12: update dialog + settings dialog open flags (UI-only).
     update_open: bool,
     settings_open: bool,
+    /// Conversion engine + event channel (conversion-flow wiring); the
+    /// view owns them, jobs are folded into the model by the poller in
+    /// ui/convert.rs.
+    engine: Engine,
+    engine_events: Receiver<EngineEvent>,
     /// Shell split state (issue #20 item 11): Kit's ResizablePanelGroup
     /// owns the panel widths; AppView observes it to re-render on drags.
     shell_state: Entity<ResizableState>,
@@ -117,6 +124,8 @@ impl AppView {
             this.on_picker_to_event(event, window, cx);
         })
         .detach();
+        // Conversion engine: two workers, events folded by the job poller.
+        let (engine, engine_events) = Engine::new(2);
         AppView {
             model: AppModel::new(),
             theme_mode,
@@ -132,6 +141,8 @@ impl AppView {
             shell_focus: cx.focus_handle(),
             picker_from,
             picker_to,
+            engine,
+            engine_events,
         }
     }
 

@@ -93,6 +93,8 @@ impl AppView {
                     ),
             )
             .children(self.render_runtime_dialog(cx))
+            .children(self.render_update_dialog(cx))
+            .children(self.render_settings_dialog(cx))
             .children(palette)
     }
 }

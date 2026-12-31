@@ -250,6 +250,29 @@ impl AppModel {
         }
     }
 
+    /// Retry after a failure: re-download when the update is known,
+    /// otherwise re-run a manual check.
+    pub fn retry_update(&mut self) {
+        if self.pending_update_info().is_some() {
+            self.download_update();
+        } else {
+            self.check_for_updates(true);
+        }
+    }
+
+    /// Move to Failed with a message (e.g. the installer could not be
+    /// launched), keeping any known update for a retry.
+    pub fn fail_update(&mut self, message: String) {
+        let info = match &self.update_state {
+            UpdateState::Ready { info, .. }
+            | UpdateState::Available(info)
+            | UpdateState::Later(info) => Some(info.clone()),
+            UpdateState::Failed { info, .. } => info.clone(),
+            _ => None,
+        };
+        self.update_state = UpdateState::Failed { info, message };
+    }
+
     /// True when any conversion job would be interrupted by an install.
     pub fn has_active_jobs(&self) -> bool {
         self.jobs

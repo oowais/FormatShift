@@ -196,6 +196,7 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .w_full()
+                    .children(self.render_update_chip(collapsed, t, cx))
                     .child(self.runtime_status_row(collapsed, t, cx))
                     .child(self.sidebar_footer(collapsed, t, cx)),
             )
@@ -334,11 +335,14 @@ impl AppView {
             .justify_center()
             .rounded_md()
             .text_color(t.text_muted)
-            .opacity(0.5)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_hover).text_color(t.text))
             .child(icon("icons/settings.svg", 18., t.text_muted))
-            .tooltip(tooltip(
-                "Settings — planned, not implemented yet".to_string(),
-            ));
+            .tooltip(tooltip("Settings".to_string()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings_open = true;
+                cx.notify();
+            }));
         div()
             .flex()
             .items_center()

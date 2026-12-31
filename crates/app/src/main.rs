@@ -46,6 +46,9 @@ struct AppView {
     inspector_width: f32,
     /// Issue #12: background update checks enabled (settings toggle).
     auto_check_updates: bool,
+    /// Issue #12: update dialog + settings dialog open flags (UI-only).
+    update_open: bool,
+    settings_open: bool,
     /// Shell split state (issue #20 item 11): Kit's ResizablePanelGroup
     /// owns the panel widths; AppView observes it to re-render on drags.
     shell_state: Entity<ResizableState>,
@@ -120,6 +123,8 @@ impl AppView {
             sidebar_collapsed: prefs.sidebar_collapsed,
             inspector_width: prefs.inspector_width,
             auto_check_updates: prefs.auto_check_updates,
+            update_open: false,
+            settings_open: false,
             shell_state,
             sidebar_expanded_width: 280.,
             command_state,
@@ -307,7 +312,17 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                move |window, cx| cx.new(|cx| AppView::new(prefs, theme_mode, window, cx)),
+                move |window, cx| {
+                    let view = cx.new(|cx| AppView::new(prefs, theme_mode, window, cx));
+                    // Issue #12: silent background update check on
+                    // startup (Windows only, setting-gated). Done here,
+                    // not in AppView::new, so headless tests stay
+                    // offline.
+                    view.update(cx, |this, view_cx| {
+                        this.start_background_update_check(view_cx);
+                    });
+                    view
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);

@@ -11,3 +11,4 @@ mod sidebar;
 pub mod theme;
 mod tool_grid;
 mod tooltip;
+mod update_dialog;

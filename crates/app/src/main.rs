@@ -24,12 +24,15 @@ use formatshift_appmodel::{AppModel, ThemePref};
 use formatshift_core::engine::{Engine, EngineEvent};
 use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
 use gpui_kit::component::command::CommandState;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::slider::SliderState;
 use gpui_kit::{
     prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
     Window, WindowBounds, WindowOptions,
 };
+use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 
 /// Convert picker state (issue #20 item 12b): Kit Combobox over the
@@ -74,6 +77,12 @@ struct AppView {
     /// from = input format, to = output valid for the from selection.
     picker_from: Entity<PickerState>,
     picker_to: Entity<PickerState>,
+    /// Option editors (post-#20 polish): text inputs and sliders for the
+    /// non-segmented option specs, built once per tool at startup.
+    /// Input keys are "{tool_id}/{option_id}/{field}" (field = value,
+    /// from, to); slider keys are "{tool_id}/{option_id}".
+    option_inputs: HashMap<String, Entity<InputState>>,
+    option_sliders: HashMap<String, Entity<SliderState>>,
 }
 
 impl Render for AppView {
@@ -133,6 +142,10 @@ impl AppView {
         .detach();
         // Conversion engine: two workers, events folded by the job poller.
         let (engine, engine_events) = Engine::new(2);
+        // Option editors for the non-segmented specs (text, time range,
+        // slider); segmented, toggle and aspect-ratio options are pure
+        // pills/switch and need no entities.
+        let (option_inputs, option_sliders) = Self::build_option_editors(window, cx);
         AppView {
             model: AppModel::new(),
             theme_mode,
@@ -148,6 +161,8 @@ impl AppView {
             shell_focus: cx.focus_handle(),
             picker_from,
             picker_to,
+            option_inputs,
+            option_sliders,
             engine,
             engine_events,
         }

@@ -17,13 +17,112 @@ use formatshift_core::engine::resolve_output_dir;
 use formatshift_core::registry::find_tool;
 use formatshift_core::types::{JobStatus, OptionSpec, OptionValue};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
+use gpui_kit::{div, prelude::*, px, Context, Entity, FontWeight, IntoElement, Window};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 impl AppView {
+    /// Build the input/slider entities behind the non-segmented option
+    /// editors (post-#20 polish), one set per tool at startup. Edits write
+    /// through to the model; the engine reads the values at submit time.
+    /// Text edits skip `notify` (no other UI mirrors the raw strings);
+    /// slider releases notify so the value label refreshes.
+    pub(crate) fn build_option_editors(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (
+        HashMap<String, Entity<InputState>>,
+        HashMap<String, Entity<SliderState>>,
+    ) {
+        let mut inputs = HashMap::new();
+        let mut sliders = HashMap::new();
+        for tool in formatshift_core::registry::tools() {
+            for spec in tool.options {
+                match spec {
+                    OptionSpec::Text { id, .. } => {
+                        let entity = cx.new(|cx| InputState::new(window, cx).placeholder("Auto"));
+                        let tool_id = tool.id.to_string();
+                        let option_id = (*id).to_string();
+                        let read_back = entity.clone();
+                        cx.subscribe_in(&entity, window, move |this, _, event, _, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                let value = read_back.read(cx).value().to_string();
+                                this.model.set_option(
+                                    &tool_id,
+                                    &option_id,
+                                    OptionValue::Text(value),
+                                );
+                            }
+                        })
+                        .detach();
+                        inputs.insert(format!("{}/{id}/value", tool.id), entity);
+                    }
+                    OptionSpec::TextRange { id, .. } => {
+                        let from = cx.new(|cx| InputState::new(window, cx).placeholder("Start"));
+                        let to = cx.new(|cx| InputState::new(window, cx).placeholder("End"));
+                        let tool_id = tool.id.to_string();
+                        let option_id = (*id).to_string();
+                        for (field, entity) in [("from", &from), ("to", &to)] {
+                            let from_read = from.clone();
+                            let to_read = to.clone();
+                            let tool_id = tool_id.clone();
+                            let option_id = option_id.clone();
+                            cx.subscribe_in(entity, window, move |this, _, event, _, cx| {
+                                if matches!(event, InputEvent::Change) {
+                                    let from = from_read.read(cx).value().to_string();
+                                    let to = to_read.read(cx).value().to_string();
+                                    this.model.set_option(
+                                        &tool_id,
+                                        &option_id,
+                                        OptionValue::Range { from, to },
+                                    );
+                                }
+                            })
+                            .detach();
+                            inputs.insert(format!("{}/{id}/{field}", tool.id), entity.clone());
+                        }
+                    }
+                    OptionSpec::Slider {
+                        id,
+                        min,
+                        max,
+                        default,
+                        ..
+                    } => {
+                        let entity = cx.new(|_| {
+                            SliderState::new()
+                                .min(*min as f32)
+                                .max(*max as f32)
+                                .step(1.)
+                                .default_value(*default as f32)
+                        });
+                        let tool_id = tool.id.to_string();
+                        let option_id = (*id).to_string();
+                        cx.subscribe_in(&entity, window, move |this, _, event, _, cx| {
+                            if let SliderEvent::Release(SliderValue::Single(value)) = event {
+                                this.model.set_option(
+                                    &tool_id,
+                                    &option_id,
+                                    OptionValue::Number(*value as f64),
+                                );
+                                cx.notify();
+                            }
+                        })
+                        .detach();
+                        sliders.insert(format!("{}/{id}", tool.id), entity);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (inputs, sliders)
+    }
+
     pub(crate) fn render_detail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.model.selected_tool();
         let options = tool.map(|t| self.model.options_for(t));
@@ -165,94 +264,292 @@ impl AppView {
                     .px_5();
                 if let Some(options) = &options {
                     for spec in tool.options {
-                        let mut row = div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .py_1()
-                            .child(
-                                Label::new(spec.label())
-                                    .id(format!("option-label-{}", spec.id()))
-                                    .text_sm(),
-                            );
-                        if let OptionSpec::Segmented { choices, .. } = spec {
-                            // Pill choice buttons; the model owns the value.
-                            let current = options
-                                .get(spec.id())
-                                .and_then(|v| match v {
-                                    OptionValue::Choice(c) => Some(c.clone()),
-                                    _ => None,
-                                })
-                                .unwrap_or_default();
-                            let mut pills = div().flex().items_center().gap_1();
-                            for (value, label) in choices.iter() {
-                                let selected = *value == current;
-                                let tool_id = tool.id;
-                                let key = spec.id();
-                                let value = *value;
-                                pills = pills.child(
-                                    div()
-                                        .id(format!("option-{}-{value}", spec.id()))
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .when(selected, |d| {
-                                            d.bg(t.primary).text_color(t.on_primary)
-                                        })
-                                        .when(!selected, |d| {
-                                            d.bg(t.surface_hover).text_color(t.text_muted)
-                                        })
-                                        .child(*label)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.model.set_option(
-                                                tool_id,
-                                                key,
-                                                OptionValue::Choice(value.to_string()),
-                                            );
-                                            cx.notify();
-                                        })),
-                                );
+                        let option_label = || {
+                            Label::new(spec.label())
+                                .id(format!("option-label-{}", spec.id()))
+                                .text_sm()
+                        };
+                        // Pill/switch specs render as one label+control row;
+                        // the editor specs render as full-width blocks.
+                        let row = |control: gpui_kit::AnyElement| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .py_1()
+                                .child(option_label())
+                                .child(control)
+                        };
+                        match spec {
+                            OptionSpec::Segmented { choices, .. } => {
+                                // Pill choice buttons; the model owns the value.
+                                let current = options
+                                    .get(spec.id())
+                                    .and_then(|v| match v {
+                                        OptionValue::Choice(c) => Some(c.clone()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default();
+                                let mut pills = div().flex().items_center().gap_1();
+                                for (value, label) in choices.iter() {
+                                    let selected = *value == current;
+                                    let tool_id = tool.id;
+                                    let key = spec.id();
+                                    let value = *value;
+                                    pills = pills.child(
+                                        div()
+                                            .id(format!("option-{}-{value}", spec.id()))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .when(selected, |d| {
+                                                d.bg(t.primary).text_color(t.on_primary)
+                                            })
+                                            .when(!selected, |d| {
+                                                d.bg(t.surface_hover).text_color(t.text_muted)
+                                            })
+                                            .child(*label)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.model.set_option(
+                                                    tool_id,
+                                                    key,
+                                                    OptionValue::Choice(value.to_string()),
+                                                );
+                                                cx.notify();
+                                            })),
+                                    );
+                                }
+                                scroll = scroll.child(row(pills.into_any_element()));
                             }
-                            row = row.child(pills);
-                        } else {
-                            let bool_value = options.get(spec.id()).and_then(|value| match value {
-                                OptionValue::Bool(b) => Some(*b),
-                                _ => None,
-                            });
-                            if let Some(checked) = bool_value {
+                            OptionSpec::Toggle { .. } => {
+                                let checked = options
+                                    .get(spec.id())
+                                    .and_then(|value| match value {
+                                        OptionValue::Bool(b) => Some(*b),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(false);
                                 // Controlled component: the handler writes the
                                 // requested value into the model and notifies.
                                 let view = cx.entity().downgrade();
                                 let tool_id = tool.id;
                                 let key = spec.id();
-                                row = row.child(
-                                    Switch::new(format!("option-switch-{}", spec.id()))
-                                        .checked(checked)
-                                        .accessibility_label(spec.label())
-                                        .on_change(move |requested, _, cx| {
-                                            let _ = view.update(cx, |this, view_cx| {
+                                scroll = scroll.child(row(Switch::new(format!(
+                                    "option-switch-{}",
+                                    spec.id()
+                                ))
+                                .checked(checked)
+                                .accessibility_label(spec.label())
+                                .on_change(move |requested, _, cx| {
+                                    let _ = view.update(cx, |this, view_cx| {
+                                        this.model.set_option(
+                                            tool_id,
+                                            key,
+                                            OptionValue::Bool(*requested),
+                                        );
+                                        view_cx.notify();
+                                    });
+                                })
+                                .into_any_element()));
+                            }
+                            OptionSpec::Text { id, .. } => {
+                                let key = format!("{}/{id}/value", tool.id);
+                                if let Some(entity) = self.option_inputs.get(&key) {
+                                    scroll =
+                                        scroll.child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .w_full()
+                                                .py_1()
+                                                .child(option_label())
+                                                .child(div().w_full().child(
+                                                    Input::new(entity).border_color(t.border),
+                                                )),
+                                        );
+                                }
+                            }
+                            OptionSpec::TextRange { id, .. } => {
+                                let from_key = format!("{}/{id}/from", tool.id);
+                                let to_key = format!("{}/{id}/to", tool.id);
+                                if let (Some(from), Some(to)) = (
+                                    self.option_inputs.get(&from_key),
+                                    self.option_inputs.get(&to_key),
+                                ) {
+                                    scroll = scroll.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .w_full()
+                                            .py_1()
+                                            .child(option_label())
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .gap_2()
+                                                    .w_full()
+                                                    .child(div().flex_1().child(
+                                                        Input::new(from).border_color(t.border),
+                                                    ))
+                                                    .child(div().flex_1().child(
+                                                        Input::new(to).border_color(t.border),
+                                                    )),
+                                            )
+                                            .child(
+                                                div().text_xs().text_color(t.text_muted).child(
+                                                    "Seconds or HH:MM:SS — empty = whole file",
+                                                ),
+                                            ),
+                                    );
+                                }
+                            }
+                            OptionSpec::Slider { id, .. } => {
+                                let key = format!("{}/{id}", tool.id);
+                                if let Some(entity) = self.option_sliders.get(&key) {
+                                    let value = options
+                                        .get(spec.id())
+                                        .and_then(|v| match v {
+                                            OptionValue::Number(n) => Some(format!("{n:.0}")),
+                                            _ => None,
+                                        })
+                                        .unwrap_or_default();
+                                    scroll = scroll.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .w_full()
+                                            .py_1()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(option_label())
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(t.text_muted)
+                                                            .child(value),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .px_1()
+                                                    .child(Slider::new(entity).horizontal()),
+                                            ),
+                                    );
+                                }
+                            }
+                            OptionSpec::AspectRatio {
+                                id,
+                                ratios,
+                                modes,
+                                default_ratio,
+                                default_mode,
+                                ..
+                            } => {
+                                let (current_ratio, current_mode) = options
+                                    .get(*id)
+                                    .and_then(|v| match v {
+                                        OptionValue::Aspect { ratio, mode } => {
+                                            Some((ratio.clone(), *mode))
+                                        }
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| {
+                                        ((*default_ratio).to_string(), *default_mode)
+                                    });
+                                let tool_id = tool.id;
+                                let key = *id;
+                                let mut ratio_pills =
+                                    div().flex().flex_wrap().items_center().gap_1();
+                                for (value, label) in ratios.iter() {
+                                    let selected = *value == current_ratio;
+                                    let ratio = (*value).to_string();
+                                    let mode = current_mode;
+                                    ratio_pills = ratio_pills.child(
+                                        div()
+                                            .id(format!("option-{id}-{value}"))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .when(selected, |d| {
+                                                d.bg(t.primary).text_color(t.on_primary)
+                                            })
+                                            .when(!selected, |d| {
+                                                d.bg(t.surface_hover).text_color(t.text_muted)
+                                            })
+                                            .child(*label)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.model.set_option(
                                                     tool_id,
                                                     key,
-                                                    OptionValue::Bool(*requested),
+                                                    OptionValue::Aspect {
+                                                        ratio: ratio.clone(),
+                                                        mode,
+                                                    },
                                                 );
-                                                view_cx.notify();
-                                            });
-                                        }),
-                                );
-                            } else {
-                                let value = options
-                                    .get(spec.id())
-                                    .map(option_value_text)
-                                    .unwrap_or_default();
-                                row = row
-                                    .child(div().text_sm().text_color(t.text_muted).child(value));
+                                                cx.notify();
+                                            })),
+                                    );
+                                }
+                                let mut block = div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .w_full()
+                                    .py_1()
+                                    .child(option_label())
+                                    .child(ratio_pills);
+                                // Fill mode only matters once a ratio is picked.
+                                if current_ratio != "original" {
+                                    let mut mode_pills = div().flex().items_center().gap_1();
+                                    for mode in modes.iter() {
+                                        let selected = *mode == current_mode;
+                                        let ratio = current_ratio.clone();
+                                        let mode_value = *mode;
+                                        mode_pills = mode_pills.child(
+                                            div()
+                                                .id(format!("option-{id}-mode-{}", mode.label()))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .text_xs()
+                                                .cursor_pointer()
+                                                .when(selected, |d| {
+                                                    d.bg(t.primary).text_color(t.on_primary)
+                                                })
+                                                .when(!selected, |d| {
+                                                    d.bg(t.surface_hover).text_color(t.text_muted)
+                                                })
+                                                .child(mode.label())
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.model.set_option(
+                                                        tool_id,
+                                                        key,
+                                                        OptionValue::Aspect {
+                                                            ratio: ratio.clone(),
+                                                            mode: mode_value,
+                                                        },
+                                                    );
+                                                    cx.notify();
+                                                })),
+                                        );
+                                    }
+                                    block = block.child(mode_pills);
+                                }
+                                scroll = scroll.child(block);
                             }
                         }
-                        scroll = scroll.child(row);
                     }
                 }
 
@@ -424,20 +721,4 @@ fn job_row(job: &JobView, t: ThemeTokens, cx: &mut Context<AppView>) -> impl Int
         }
     }
     row.child(actions)
-}
-
-fn option_value_text(value: &OptionValue) -> String {
-    match value {
-        OptionValue::Text(s) | OptionValue::Choice(s) => s.clone(),
-        OptionValue::Number(n) => format!("{n}"),
-        OptionValue::Bool(b) => {
-            if *b {
-                "On".to_string()
-            } else {
-                "Off".to_string()
-            }
-        }
-        OptionValue::Range { from, to } => format!("{from} – {to}"),
-        OptionValue::Aspect { ratio, mode } => format!("{ratio} ({})", mode.label()),
-    }
 }

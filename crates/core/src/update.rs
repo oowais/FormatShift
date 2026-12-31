@@ -1,0 +1,402 @@
+//! Update feed (appcast) support for the Windows updater (issue #12).
+//!
+//! The feed uses the standard Sparkle/WinSparkle appcast format: RSS 2.0
+//! with the sparkle namespace. Update packages are authenticated with
+//! Ed25519 signatures over the enclosure file bytes (`sparkle:edSignature`,
+//! base64), the same scheme `winsparkle-tool sign/verify` produces — the
+//! test vectors below are cross-validated against that official tool.
+//! Verification is fail-closed: unsigned, tampered, corrupt or wrongly-keyed
+//! packages are always rejected.
+
+use crate::error::{Error, Result};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use ed25519_dalek::{Signature, VerifyingKey};
+use std::cmp::Ordering;
+use std::io::Read;
+
+/// The sparkle XML namespace used by Sparkle and WinSparkle appcasts.
+pub const SPARKLE_NS: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
+
+/// Maximum accepted appcast size (4 MiB); larger responses are rejected.
+const MAX_FEED_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One `<item>` of an appcast feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateInfo {
+    pub title: String,
+    /// `sparkle:version` — compared against the running app version.
+    pub version: String,
+    pub notes_url: Option<String>,
+    pub pub_date: Option<String>,
+    /// Enclosure `url` — the installer download.
+    pub download_url: String,
+    pub length: Option<u64>,
+    /// Enclosure `sparkle:os` (e.g. "windows-x64"); None means any OS.
+    pub os: Option<String>,
+    /// Enclosure `sparkle:installerArguments`.
+    pub installer_arguments: Option<String>,
+    /// Enclosure `sparkle:edSignature` (base64 Ed25519 over the file bytes).
+    pub ed_signature: Option<String>,
+}
+
+/// Fetches an appcast over HTTPS. Plain HTTP URLs are refused: an
+/// intermediary could otherwise replace the feed and the download URL.
+pub fn fetch_appcast(url: &str) -> Result<String> {
+    if !url.starts_with("https://") {
+        return Err(Error::UpdateFeed(format!(
+            "refusing non-HTTPS appcast URL: {url}"
+        )));
+    }
+    let response = ureq::get(url)
+        .header("User-Agent", "FormatShift-update-check")
+        .call()
+        .map_err(|e| Error::UpdateFeed(format!("{url}: {e}")))?;
+    let mut xml = String::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(MAX_FEED_BYTES)
+        .read_to_string(&mut xml)
+        .map_err(|e| Error::UpdateFeed(format!("{url}: {e}")))?;
+    Ok(xml)
+}
+
+/// Parses all `<item>` entries of an appcast. Items missing a version or an
+/// enclosure URL are rejected — a feed entry that cannot be verified or
+/// downloaded is a feed error, not a silently skipped update.
+pub fn parse_appcast(xml: &str) -> Result<Vec<UpdateInfo>> {
+    let doc = roxmltree::Document::parse(xml)
+        .map_err(|e| Error::UpdateFeed(format!("invalid XML: {e}")))?;
+    let mut items = Vec::new();
+    for node in doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "item")
+    {
+        items.push(parse_item(&node)?);
+    }
+    Ok(items)
+}
+
+fn parse_item(node: &roxmltree::Node<'_, '_>) -> Result<UpdateInfo> {
+    let mut title = String::new();
+    let mut version = None;
+    let mut notes_url = None;
+    let mut pub_date = None;
+    let mut enclosure = None;
+
+    for child in node.children().filter(|n| n.is_element()) {
+        let name = child.tag_name();
+        match (name.namespace(), name.name()) {
+            (None, "title") => title = child.text().unwrap_or_default().trim().to_string(),
+            (Some(SPARKLE_NS), "version") => {
+                version = Some(child.text().unwrap_or_default().trim().to_string())
+            }
+            (Some(SPARKLE_NS), "releaseNotesLink") => {
+                notes_url = Some(child.text().unwrap_or_default().trim().to_string())
+            }
+            (None, "pubDate") => {
+                pub_date = Some(child.text().unwrap_or_default().trim().to_string())
+            }
+            (None, "enclosure") => enclosure = Some(child),
+            _ => {}
+        }
+    }
+
+    let version = version
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| Error::UpdateFeed("item missing sparkle:version".into()))?;
+    let enc = enclosure.ok_or_else(|| Error::UpdateFeed("item missing enclosure".into()))?;
+    let download_url = enc
+        .attribute("url")
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| Error::UpdateFeed("enclosure missing url".into()))?
+        .to_string();
+
+    Ok(UpdateInfo {
+        title,
+        version,
+        notes_url,
+        pub_date,
+        download_url,
+        length: enc.attribute("length").and_then(|l| l.parse::<u64>().ok()),
+        os: sparkle_attr(&enc, "os").map(str::to_string),
+        installer_arguments: sparkle_attr(&enc, "installerArguments").map(str::to_string),
+        ed_signature: sparkle_attr(&enc, "edSignature").map(str::to_string),
+    })
+}
+
+fn sparkle_attr<'a>(node: &roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
+    node.attribute((SPARKLE_NS, name))
+}
+
+/// Compares dotted version strings component by component. Numeric
+/// components compare numerically ("1.10.0" > "1.9.9"); anything else
+/// compares lexically. Missing components count as "0" ("1.2" == "1.2.0").
+pub fn compare_versions(a: &str, b: &str) -> Ordering {
+    let ac: Vec<&str> = a.split('.').collect();
+    let bc: Vec<&str> = b.split('.').collect();
+    for i in 0..ac.len().max(bc.len()) {
+        let x = ac.get(i).copied().unwrap_or("0");
+        let y = bc.get(i).copied().unwrap_or("0");
+        let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(xn), Ok(yn)) => xn.cmp(&yn),
+            _ => x.cmp(y),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    Ordering::Equal
+}
+
+/// True only when `candidate` is strictly newer than `current`; equal and
+/// older versions (downgrade attempts) are rejected.
+pub fn is_newer_version(candidate: &str, current: &str) -> bool {
+    compare_versions(candidate, current) == Ordering::Greater
+}
+
+/// Picks the update to offer: the highest-version item that targets this
+/// build (Windows x64: no `sparkle:os`, "windows" or "windows-x64") and is
+/// strictly newer than `current_version`.
+pub fn select_update<'a>(items: &'a [UpdateInfo], current_version: &str) -> Option<&'a UpdateInfo> {
+    items
+        .iter()
+        .filter(|i| os_matches(i.os.as_deref()))
+        .filter(|i| is_newer_version(&i.version, current_version))
+        .max_by(|a, b| compare_versions(&a.version, &b.version))
+}
+
+fn os_matches(os: Option<&str>) -> bool {
+    matches!(os, None | Some("windows") | Some("windows-x64"))
+}
+
+/// Verifies an downloaded update package against the pinned public key.
+///
+/// Fail-closed: a missing signature, malformed base64, a wrong key, or any
+/// mismatch returns an error — the package must never be installed.
+pub fn verify_package(
+    public_key_b64: &str,
+    signature_b64: Option<&str>,
+    file_bytes: &[u8],
+) -> Result<()> {
+    let signature_b64 = signature_b64.ok_or(Error::UpdateUnsigned)?;
+    let invalid = || Error::UpdateSignatureInvalid;
+
+    let pub_bytes = STANDARD
+        .decode(public_key_b64.trim())
+        .map_err(|_| invalid())?;
+    let pub_bytes: [u8; 32] = pub_bytes.try_into().map_err(|_| invalid())?;
+    let sig_bytes = STANDARD
+        .decode(signature_b64.trim())
+        .map_err(|_| invalid())?;
+    let sig_bytes: [u8; 64] = sig_bytes.try_into().map_err(|_| invalid())?;
+
+    let key = VerifyingKey::from_bytes(&pub_bytes).map_err(|_| invalid())?;
+    let signature = Signature::from_bytes(&sig_bytes);
+    key.verify_strict(file_bytes, &signature)
+        .map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Test-only keypair generated with the official winsparkle-tool 0.9.4
+    // (`generate-key`); the private key lives only on the dev machine and is
+    // never committed. The signature below was produced by
+    // `winsparkle-tool sign` over `test_payload()` and confirmed with
+    // `winsparkle-tool verify`, so these vectors cross-validate the Rust
+    // verification against the reference implementation.
+    const TEST_PUB: &str = "fkfu3gRIzOow4VVTV74LGitf25Dbqi5QbQKW/WWHA8c=";
+    const TEST_SIG: &str =
+        "WlE2VZaUrOM9enrXiexvqbuXOL9U+NMYTEaegq1MP+E6IPBdQEx3FNomfAW2aka4wEZmEOdoNXbMGE+UZHPcBQ==";
+
+    fn test_payload() -> Vec<u8> {
+        let mut v = b"FormatShift test installer payload v1.2.3\n".to_vec();
+        for _ in 0..4 {
+            v.extend(0..=255u8);
+        }
+        v
+    }
+
+    fn feed(items: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:sparkle="{SPARKLE_NS}">
+  <channel>
+    <title>FormatShift appcast</title>
+    {items}
+  </channel>
+</rss>"#
+        )
+    }
+
+    fn item(version: &str, os: Option<&str>, signature: Option<&str>) -> String {
+        let os_attr = os
+            .map(|o| format!(r#" sparkle:os="{o}""#))
+            .unwrap_or_default();
+        let sig_attr = signature
+            .map(|s| format!(r#" sparkle:edSignature="{s}""#))
+            .unwrap_or_default();
+        format!(
+            r#"<item>
+      <title>Version {version}</title>
+      <sparkle:version>{version}</sparkle:version>
+      <sparkle:releaseNotesLink>https://example.com/notes/{version}.html</sparkle:releaseNotesLink>
+      <pubDate>Fri, 06 Feb 2026 22:49:00 +0100</pubDate>
+      <enclosure url="https://example.com/FormatShift-{version}-Setup.exe" length="1066" type="application/octet-stream"{os_attr}{sig_attr} sparkle:installerArguments="/SILENT /SP-"/>
+    </item>"#
+        )
+    }
+
+    #[test]
+    fn parses_feed_items_with_all_fields() {
+        let xml = feed(&item("0.1.3", Some("windows-x64"), Some(TEST_SIG)));
+        let items = parse_appcast(&xml).unwrap();
+        assert_eq!(items.len(), 1);
+        let i = &items[0];
+        assert_eq!(i.title, "Version 0.1.3");
+        assert_eq!(i.version, "0.1.3");
+        assert_eq!(
+            i.notes_url.as_deref(),
+            Some("https://example.com/notes/0.1.3.html")
+        );
+        assert_eq!(
+            i.download_url,
+            "https://example.com/FormatShift-0.1.3-Setup.exe"
+        );
+        assert_eq!(i.length, Some(1066));
+        assert_eq!(i.os.as_deref(), Some("windows-x64"));
+        assert_eq!(i.installer_arguments.as_deref(), Some("/SILENT /SP-"));
+        assert_eq!(i.ed_signature.as_deref(), Some(TEST_SIG));
+    }
+
+    #[test]
+    fn rejects_malformed_xml() {
+        assert!(matches!(
+            parse_appcast("<rss><channel>"),
+            Err(Error::UpdateFeed(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_item_without_version() {
+        let xml = feed(r#"<item><title>x</title><enclosure url="https://e.com/x.exe"/></item>"#);
+        assert!(matches!(parse_appcast(&xml), Err(Error::UpdateFeed(_))));
+    }
+
+    #[test]
+    fn rejects_enclosure_without_url() {
+        let xml =
+            feed(r#"<item><sparkle:version>1.0</sparkle:version><enclosure length="5"/></item>"#);
+        assert!(matches!(parse_appcast(&xml), Err(Error::UpdateFeed(_))));
+    }
+
+    #[test]
+    fn version_comparison_is_numeric_and_pad_tolerant() {
+        assert!(is_newer_version("1.2.10", "1.2.9"));
+        assert!(is_newer_version("1.10.0", "1.9.9"));
+        assert!(is_newer_version("2.0", "1.9.9"));
+        assert!(is_newer_version("1.2.1", "1.2"));
+        assert!(!is_newer_version("1.2", "1.2.0"));
+        assert!(!is_newer_version("1.2.0", "1.2"));
+        assert!(!is_newer_version("1.2.0", "1.2.0"));
+        assert!(!is_newer_version("1.1.9", "1.2.0"));
+    }
+
+    #[test]
+    fn select_picks_highest_newer_windows_item() {
+        let xml = feed(&format!(
+            "{}\n{}\n{}",
+            item("0.1.2", Some("windows-x64"), Some(TEST_SIG)),
+            item("0.2.0", Some("macos"), Some(TEST_SIG)),
+            item("0.1.3", Some("windows"), Some(TEST_SIG)),
+        ));
+        let items = parse_appcast(&xml).unwrap();
+        let selected = select_update(&items, "0.1.2").unwrap();
+        // The macOS 0.2.0 item must not be offered on Windows.
+        assert_eq!(selected.version, "0.1.3");
+    }
+
+    #[test]
+    fn select_rejects_equal_and_older_versions() {
+        let xml = feed(&format!(
+            "{}\n{}",
+            item("0.1.2", None, Some(TEST_SIG)),
+            item("0.1.1", None, Some(TEST_SIG)),
+        ));
+        let items = parse_appcast(&xml).unwrap();
+        assert!(select_update(&items, "0.1.2").is_none());
+        assert!(select_update(&items, "0.2.0").is_none());
+    }
+
+    #[test]
+    fn select_skips_other_platforms() {
+        let xml = feed(&item("9.9.9", Some("windows-arm64"), Some(TEST_SIG)));
+        let items = parse_appcast(&xml).unwrap();
+        assert!(select_update(&items, "0.1.2").is_none());
+    }
+
+    #[test]
+    fn verifies_official_tool_vector() {
+        verify_package(TEST_PUB, Some(TEST_SIG), &test_payload()).unwrap();
+    }
+
+    #[test]
+    fn rejects_tampered_payload() {
+        let mut payload = test_payload();
+        payload[100] ^= 0xff;
+        assert!(matches!(
+            verify_package(TEST_PUB, Some(TEST_SIG), &payload),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+    }
+
+    #[test]
+    fn rejects_tampered_signature() {
+        // First character changed to a different valid base64 character.
+        let tampered = format!("A{}", &TEST_SIG[1..]);
+        assert!(matches!(
+            verify_package(TEST_PUB, Some(&tampered), &test_payload()),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+    }
+
+    #[test]
+    fn rejects_wrong_public_key() {
+        let wrong = format!("g{}", &TEST_PUB[1..]);
+        assert!(matches!(
+            verify_package(&wrong, Some(TEST_SIG), &test_payload()),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+    }
+
+    #[test]
+    fn rejects_unsigned_package() {
+        assert!(matches!(
+            verify_package(TEST_PUB, None, &test_payload()),
+            Err(Error::UpdateUnsigned)
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_signature_encoding() {
+        assert!(matches!(
+            verify_package(TEST_PUB, Some("!!!not-base64!!!"), &test_payload()),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+        // Valid base64 but wrong length.
+        assert!(matches!(
+            verify_package(TEST_PUB, Some("AAAA"), &test_payload()),
+            Err(Error::UpdateSignatureInvalid)
+        ));
+    }
+
+    #[test]
+    fn fetch_refuses_plain_http() {
+        assert!(matches!(
+            fetch_appcast("http://example.com/appcast.xml"),
+            Err(Error::UpdateFeed(_))
+        ));
+    }
+}

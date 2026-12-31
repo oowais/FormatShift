@@ -11,6 +11,7 @@ pub mod registry;
 pub mod runtime;
 pub mod tools;
 pub mod types;
+pub mod update;
 
 pub use engine::{
     build_job, default_output_dir, resolve_output_dir, unique_output_path, Engine, EngineEvent,

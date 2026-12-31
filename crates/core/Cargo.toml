@@ -37,6 +37,11 @@ sevenz-rust2 = "0.30"
 lzma-rust2 = "0.27"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
+# Update feed (issue #12): standard Sparkle/WinSparkle appcast parsing and
+# Ed25519 enclosure-signature verification, compatible with winsparkle-tool.
+ed25519-dalek = { version = "2", default-features = false, features = ["alloc"] }
+base64 = "0.22"
+roxmltree = "0.20"
 
 [dev-dependencies]
 # Used only to generate test samples (AVIF via FFmpeg, HEIC via heic-rs).

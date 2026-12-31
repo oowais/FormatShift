@@ -55,6 +55,15 @@ pub enum Error {
     #[error("no writable output folder found")]
     NoWritableOutput,
 
+    #[error("update feed error: {0}")]
+    UpdateFeed(String),
+
+    #[error("update package is unsigned (missing sparkle:edSignature)")]
+    UpdateUnsigned,
+
+    #[error("update signature verification failed")]
+    UpdateSignatureInvalid,
+
     #[error("internal error: {0}")]
     Internal(String),
 }

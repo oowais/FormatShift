@@ -182,55 +182,103 @@ impl AppView {
                         first
                     }
                 };
-                let pick_zone =
-                    div()
-                        .id("input-drop-zone")
-                        .flex_1()
-                        .p_6()
-                        .rounded_lg()
-                        .border_1()
-                        .border_dashed()
-                        .border_color(t.border)
-                        .bg(t.bg)
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_2()
-                        .cursor_pointer()
-                        .hover(|s| s.border_color(t.text_muted))
-                        // OS file drops arrive as GPUI drag-and-drop with an
-                        // ExternalPaths payload (conversion-flow wiring).
-                        .can_drop(|payload, _, _| payload.is::<gpui_kit::ExternalPaths>())
-                        .on_drop::<gpui_kit::ExternalPaths>(cx.listener(
-                            |this, paths: &gpui_kit::ExternalPaths, _, cx| {
-                                this.stage_dropped_files(paths.paths().to_vec(), cx);
-                            },
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_input_files(cx)))
-                        .child(
-                            div()
-                                .size(px(40.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(t.border)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    gpui_kit::svg()
-                                        .path("icons/plus.svg")
-                                        .size(px(18.))
-                                        .text_color(t.text_muted),
-                                ),
-                        )
-                        .child(div().text_sm().text_color(t.text).child(file_summary))
-                        .child(div().text_xs().text_color(t.text_muted).child(
-                            if files.is_empty() {
+                // Drag-over highlight (post-#20 polish): OS file drags are
+                // GPUI internal drags with an ExternalPaths payload, so the
+                // zone tracks the pointer against its bounds on drag-move
+                // and clears on window-level file-drop exit, drop, or the
+                // first plain mouse move after the drag session ended
+                // (Esc cancel).
+                let drop_hover = self.drop_hover;
+                let pick_zone = div()
+                    .id("input-drop-zone")
+                    .flex_1()
+                    .p_6()
+                    .rounded_lg()
+                    .border_1()
+                    .border_dashed()
+                    .border_color(if drop_hover { t.primary } else { t.border })
+                    .bg(if drop_hover {
+                        t.primary.opacity(0.08)
+                    } else {
+                        t.bg
+                    })
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(if drop_hover { t.primary } else { t.text_muted }))
+                    // OS file drops arrive as GPUI drag-and-drop with an
+                    // ExternalPaths payload (conversion-flow wiring).
+                    .can_drop(|payload, _, _| payload.is::<gpui_kit::ExternalPaths>())
+                    // GPUI 0.3's on_drag_move fires for every mouse move
+                    // in the window during a drag (no hover filter in its
+                    // impl), so the listener checks the pointer against
+                    // the zone's bounds itself — this handles both
+                    // drag-enter and drag-leave.
+                    .on_drag_move::<gpui_kit::ExternalPaths>(cx.listener(
+                        |this, event: &gpui_kit::DragMoveEvent<gpui_kit::ExternalPaths>, _, cx| {
+                            let over = event.bounds.contains(&event.event.position);
+                            if this.drop_hover != over {
+                                this.drop_hover = over;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                        if this.drop_hover {
+                            this.drop_hover = false;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_move(
+                        cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                            // File-drag moves carry pressed_button =
+                            // Some(Left); a plain move means the drag
+                            // session ended without an exit event (e.g.
+                            // Esc while hovering), so clear then.
+                            if this.drop_hover && event.pressed_button.is_none() {
+                                this.drop_hover = false;
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_drop::<gpui_kit::ExternalPaths>(cx.listener(
+                        |this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                            this.drop_hover = false;
+                            this.stage_dropped_files(paths.paths().to_vec(), cx);
+                        },
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_input_files(cx)))
+                    .child(
+                        div()
+                            .size(px(40.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(t.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                gpui_kit::svg()
+                                    .path("icons/plus.svg")
+                                    .size(px(18.))
+                                    .text_color(t.text_muted),
+                            ),
+                    )
+                    .child(div().text_sm().text_color(t.text).child(file_summary))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if drop_hover { t.primary } else { t.text_muted })
+                            .child(if drop_hover {
+                                "Release to add"
+                            } else if files.is_empty() {
                                 "or click to browse"
                             } else {
                                 "drop or click to replace"
-                            },
-                        ));
+                            }),
+                    );
                 let clear = div()
                     .id("input-clear")
                     .px_2()

@@ -57,6 +57,9 @@ struct AppView {
     /// Issue #12: update dialog + settings dialog open flags (UI-only).
     update_open: bool,
     settings_open: bool,
+    /// Drop-zone drag-over highlight (post-#20 polish): set on drag-move
+    /// over the input zone, cleared on exit, drop, or drag end.
+    drop_hover: bool,
     /// Conversion engine + event channel (conversion-flow wiring); the
     /// view owns them, jobs are folded into the model by the poller in
     /// ui/convert.rs.
@@ -154,6 +157,7 @@ impl AppView {
             auto_check_updates: prefs.auto_check_updates,
             update_open: false,
             settings_open: false,
+            drop_hover: false,
             shell_state,
             sidebar_expanded_width: 280.,
             command_state,
@@ -390,7 +394,7 @@ mod tests {
     use formatshift_appmodel::UiPrefs;
     use gpui_kit::component::theme::{Theme, ThemeMode as KitMode};
     use gpui_kit::component::IndexPath;
-    use gpui_kit::{Hsla, TestAppContext, VisualTestContext};
+    use gpui_kit::{point, Hsla, TestAppContext, VisualTestContext};
 
     fn test_view(cx: &mut TestAppContext) -> (Entity<AppView>, &mut VisualTestContext) {
         cx.update(|cx| {
@@ -497,5 +501,122 @@ mod tests {
                 assert!(!this.command_open);
             });
         });
+    }
+
+    /// Post-#20 polish: the input drop zone highlights while an OS file
+    /// drag hovers it and clears on leave, drop, and drag cancel. Drives
+    /// the real event pipeline (FileDrop events translate to
+    /// MouseMove/MouseUp) against the painted window.
+    #[gpui_kit::test]
+    fn drop_zone_highlight_tracks_file_drag(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        let file = std::env::temp_dir().join("formatshift-drop-test.mp4");
+        std::fs::write(&file, b"test").unwrap();
+        let paths = gpui_kit::ExternalPaths(vec![file.clone()].into_iter().collect());
+
+        // Select a tool so the inspector and its drop zone render.
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("mp4-to-gif"));
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // Enter the window with a file drag, then sweep the window until
+        // the zone reports hover (avoids hardcoding layout coordinates).
+        // Draw in the same closure as the dispatch: hitboxes are per-frame.
+        let mut found = None;
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Entered {
+                    position: point(px(10.), px(10.)),
+                    paths: paths.clone(),
+                }),
+                cx,
+            );
+            'sweep: for x in (0..1920).step_by(20) {
+                for y in (0..1080).step_by(20) {
+                    let p = point(px(x as f32), px(y as f32));
+                    window.dispatch_event(
+                        gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Pending {
+                            position: p,
+                        }),
+                        cx,
+                    );
+                    if view.read(cx).drop_hover {
+                        found = Some(p);
+                        break 'sweep;
+                    }
+                }
+            }
+        });
+        let zone = found.expect("drop zone highlights during a file drag");
+
+        // Moving off the zone clears the highlight (mouse exit).
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Pending {
+                    position: point(px(10.), px(10.)),
+                }),
+                cx,
+            );
+            assert!(!view.read(cx).drop_hover, "highlight clears on drag leave");
+        });
+
+        // Re-enter and drop: the drop handler clears the highlight and
+        // stages the file.
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Pending {
+                    position: zone,
+                }),
+                cx,
+            );
+            assert!(view.read(cx).drop_hover, "highlight returns on re-entry");
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Submit {
+                    position: zone,
+                }),
+                cx,
+            );
+            assert!(!view.read(cx).drop_hover, "highlight clears on drop");
+            assert_eq!(
+                view.read(cx).model.input_files().len(),
+                1,
+                "drop stages the file"
+            );
+        });
+
+        // New drag: highlight, cancel the session (Ended), then move the
+        // plain mouse — the highlight must clear.
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Entered {
+                    position: zone,
+                    paths: paths.clone(),
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Pending {
+                    position: zone,
+                }),
+                cx,
+            );
+            assert!(view.read(cx).drop_hover);
+            window.dispatch_event(
+                gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Ended),
+                cx,
+            );
+            window.simulate_mouse_move(zone, cx);
+            assert!(
+                !view.read(cx).drop_hover,
+                "highlight clears after drag cancel"
+            );
+        });
+
+        let _ = std::fs::remove_file(&file);
     }
 }

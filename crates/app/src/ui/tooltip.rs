@@ -2,7 +2,7 @@
 //! entity, so the content is a small `Render` impl built per hover.
 
 use crate::ui::theme::ThemeTokens;
-use gpui::{AnyView, App, AppContext, Context, IntoElement, Render, Window, div, prelude::*};
+use gpui::{div, prelude::*, AnyView, App, AppContext, Context, IntoElement, Render, Window};
 
 struct Tooltip {
     text: String,

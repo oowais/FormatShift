@@ -207,14 +207,12 @@ fn inspect_image(input: &Path, ext: &str) -> Result<Vec<MetadataField>> {
                 });
             }
         }
-        "heic" | "heif" | "avif" => {
-            if find_subslice(&data, b"application/rdf+xml").is_some() {
-                fields.push(MetadataField {
-                    key: "XMP".to_string(),
-                    value: "XMP item present".to_string(),
-                    sensitive: true,
-                });
-            }
+        "heic" | "heif" | "avif" if find_subslice(&data, b"application/rdf+xml").is_some() => {
+            fields.push(MetadataField {
+                key: "XMP".to_string(),
+                value: "XMP item present".to_string(),
+                sensitive: true,
+            });
         }
         _ => {}
     }
@@ -334,7 +332,8 @@ fn is_sensitive_tag(key: &str) -> bool {
                 | "xpsubject"
                 | "xptitle"
                 | "software"
-        ) || k.contains("serialnumber")
+        )
+        || k.contains("serialnumber")
         || k.contains("bodyserial")
         || k.contains("lensserial")
 }
@@ -477,12 +476,8 @@ pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     let mut pos = 12usize;
     while pos + 8 <= data.len() {
         let fourcc = &data[pos..pos + 4];
-        let size = u32::from_le_bytes([
-            data[pos + 4],
-            data[pos + 5],
-            data[pos + 6],
-            data[pos + 7],
-        ]) as usize;
+        let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
+            as usize;
         let total = 8 + size + (size % 2); // chunks are padded to even sizes
         if pos + total > data.len() {
             return Err(Error::Decode("truncated WebP chunk".to_string()));
@@ -511,9 +506,7 @@ pub fn strip_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
 // ---------------------------------------------------------------------------
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn split_null(data: &[u8]) -> Option<(&[u8], &[u8])> {

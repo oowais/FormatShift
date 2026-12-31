@@ -107,7 +107,12 @@ pub fn write_pdf(images: &[ImageEntry], page_size: PageSize, output: &Path) -> R
         );
         objects.push((
             content_id,
-            format!("<< /Length {} >>\nstream\n{}endstream", content.len(), content).into_bytes(),
+            format!(
+                "<< /Length {} >>\nstream\n{}endstream",
+                content.len(),
+                content
+            )
+            .into_bytes(),
         ));
         objects.push((
             page_id,
@@ -150,8 +155,8 @@ pub fn write_pdf(images: &[ImageEntry], page_size: PageSize, output: &Path) -> R
     let count = objects.len() + 1;
     out.extend_from_slice(format!("xref\n0 {count}\n").as_bytes());
     out.extend_from_slice(b"0000000000 65535 f \n");
-    for id in 1..count {
-        out.extend_from_slice(format!("{:010} 00000 n \n", offsets[id]).as_bytes());
+    for offset in offsets.iter().skip(1) {
+        out.extend_from_slice(format!("{:010} 00000 n \n", offset).as_bytes());
     }
     out.extend_from_slice(
         format!(
@@ -193,7 +198,7 @@ pub fn jpeg_info(data: &[u8]) -> Option<(u32, u32, u8)> {
             return None;
         }
         // SOF0/1/2 (baseline, extended, progressive).
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && len >= 8 {
+        if matches!(marker, 0xC0..=0xC2) && len >= 8 {
             let height = u16::from_be_bytes([data[pos + 5], data[pos + 6]]) as u32;
             let width = u16::from_be_bytes([data[pos + 7], data[pos + 8]]) as u32;
             let components = data[pos + 9];
@@ -211,7 +216,9 @@ mod tests {
     #[test]
     fn parses_jpeg_sof() {
         // Minimal JFIF header with a SOF0 marker: 2x3 px, 3 components.
-        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00];
+        let mut jpeg = vec![
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00,
+        ];
         jpeg.extend_from_slice(&[0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
         jpeg.extend_from_slice(&[
             0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x03, 0x00, 0x02, 0x03, 0x01, 0x11, 0x00, 0x02,
@@ -230,7 +237,8 @@ mod tests {
 
         // 2x2 red RGB image, zlib-compressed.
         let rgb = [255u8, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0];
-        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(&rgb).unwrap();
         let data = encoder.finish().unwrap();
 
@@ -252,7 +260,7 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("/Type /Catalog"));
         assert!(text.contains("/Count 1"));
-        assert!(text.contains("/DCTDecode") == false);
+        assert!(!text.contains("/DCTDecode"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

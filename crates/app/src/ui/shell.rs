@@ -10,9 +10,9 @@
 //! Divider hairlines are painted by Kit's resize handles, so region roots
 //! no longer draw their own inner borders.
 
-use crate::AppView;
 use crate::ui::theme;
-use gpui::{Context, IntoElement, KeyDownEvent, Pixels, div, prelude::*, px};
+use crate::AppView;
+use gpui::{div, prelude::*, px, Context, IntoElement, KeyDownEvent, Pixels};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 
 impl AppView {

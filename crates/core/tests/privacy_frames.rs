@@ -39,7 +39,7 @@ fn minimal_tiff() -> Vec<u8> {
     t.extend_from_slice(b"II"); // little-endian
     t.extend_from_slice(&42u16.to_le_bytes());
     t.extend_from_slice(&8u32.to_le_bytes()); // IFD0 offset
-    // IFD0: 2 entries
+                                              // IFD0: 2 entries
     t.extend_from_slice(&2u16.to_le_bytes());
     // Make (0x010F), ASCII, 8 bytes, value at offset 38
     t.extend_from_slice(&0x010Fu16.to_le_bytes());
@@ -52,7 +52,7 @@ fn minimal_tiff() -> Vec<u8> {
     t.extend_from_slice(&20u32.to_le_bytes());
     t.extend_from_slice(&46u32.to_le_bytes());
     t.extend_from_slice(&0u32.to_le_bytes()); // no next IFD
-    // Data area (offset 38 from TIFF start)
+                                              // Data area (offset 38 from TIFF start)
     debug_assert_eq!(t.len(), 38);
     t.extend_from_slice(b"TestCam\0");
     debug_assert_eq!(t.len(), 46);
@@ -147,12 +147,8 @@ fn webp_image_chunk(webp: &[u8]) -> Vec<u8> {
     let mut pos = 12usize;
     while pos + 8 <= webp.len() {
         let fourcc = &webp[pos..pos + 4];
-        let size = u32::from_le_bytes([
-            webp[pos + 4],
-            webp[pos + 5],
-            webp[pos + 6],
-            webp[pos + 7],
-        ]) as usize;
+        let size = u32::from_le_bytes([webp[pos + 4], webp[pos + 5], webp[pos + 6], webp[pos + 7]])
+            as usize;
         let total = 8 + size + (size % 2);
         if fourcc == b"VP8 " || fourcc == b"VP8L" {
             return webp[pos..pos + total].to_vec();
@@ -177,7 +173,9 @@ impl Ctx {
     }
 
     fn out_dir(&self) -> PathBuf {
-        let dir = self.dir.join(format!("out-{}", COUNTER.fetch_add(1, Ordering::SeqCst)));
+        let dir = self
+            .dir
+            .join(format!("out-{}", COUNTER.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -199,7 +197,11 @@ impl Ctx {
     fn probe_tags(&self, path: &Path) -> String {
         let output = Command::new(&self.bin.ffprobe)
             .args([
-                "-v", "error", "-show_entries", "format_tags", "-of",
+                "-v",
+                "error",
+                "-show_entries",
+                "format_tags",
+                "-of",
                 "default=noprint_wrappers=1",
             ])
             .arg(path)
@@ -281,7 +283,10 @@ fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, 
             .recv_timeout(std::time::Duration::from_secs(120))
             .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
                     JobOutcome::Cancelled => Err(Error::Cancelled),
@@ -316,7 +321,9 @@ fn jpeg_exif_inspect_and_lossless_strip() {
     assert_eq!(make.unwrap().value, "TestCam");
     assert!(make.unwrap().sensitive, "Make must be flagged sensitive");
     assert!(
-        fields.iter().any(|f| f.key.contains("DateTime") && f.sensitive),
+        fields
+            .iter()
+            .any(|f| f.key.contains("DateTime") && f.sensitive),
         "DateTime missing: {fields:?}"
     );
 
@@ -398,7 +405,9 @@ fn webp_exif_inspect_and_lossless_strip() {
 
     let fields = metadata::inspect(&input, Some(&ctx.bin)).expect("inspect");
     assert!(
-        fields.iter().any(|f| f.key == "Make" && f.value == "TestCam"),
+        fields
+            .iter()
+            .any(|f| f.key == "Make" && f.value == "TestCam"),
         "EXIF not found in WebP: {fields:?}"
     );
 
@@ -428,7 +437,9 @@ fn mp4_tags_inspect_and_lossless_strip() {
 
     let fields = metadata::inspect(&input, Some(&ctx.bin)).expect("inspect");
     assert!(
-        fields.iter().any(|f| f.key == "title" && f.value == "SecretTitle"),
+        fields
+            .iter()
+            .any(|f| f.key == "title" && f.value == "SecretTitle"),
         "title tag missing: {fields:?}"
     );
     assert!(
@@ -437,11 +448,14 @@ fn mp4_tags_inspect_and_lossless_strip() {
     );
 
     // Container formats strip through the engine's remux path.
-    let output = run_tool(&ctx, "privacy-cleaner", &input, Options::new()).expect("strip");
+    let output = run_tool(ctx, "privacy-cleaner", &input, Options::new()).expect("strip");
 
     let tags = ctx.probe_tags(&output);
     assert!(!tags.contains("SecretTitle"), "title still present: {tags}");
-    assert!(!tags.contains("SecretComment"), "comment still present: {tags}");
+    assert!(
+        !tags.contains("SecretComment"),
+        "comment still present: {tags}"
+    );
     assert_eq!(
         ctx.video_stream_md5(&input),
         ctx.video_stream_md5(&output),
@@ -481,7 +495,7 @@ fn privacy_cleaner_job_strips_and_preserves_original() {
     std::fs::write(&input, jpeg_with_exif(&plain)).unwrap();
     let before = std::fs::read(&input).unwrap();
 
-    let out = run_tool(&ctx, "privacy-cleaner", &input, Options::new()).expect("clean");
+    let out = run_tool(ctx, "privacy-cleaner", &input, Options::new()).expect("clean");
     assert!(out.is_file());
     let stripped = std::fs::read(&out).unwrap();
     assert!(!stripped.windows(6).any(|w| w == b"Exif\0\0"));
@@ -500,7 +514,7 @@ fn privacy_cleaner_job_strips_and_preserves_original() {
 fn frames_folder_every_frame() {
     let ctx = shared();
     let options = opts(&[("interval", choice("all")), ("output", choice("folder"))]);
-    let out = run_tool(&ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
+    let out = run_tool(ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
     assert!(out.is_dir(), "folder mode output must be a directory");
     let count = std::fs::read_dir(&out).unwrap().count();
     assert_eq!(count, 10, "1s at 10fps must give 10 frames");
@@ -513,7 +527,7 @@ fn frames_folder_every_frame() {
 fn frames_folder_one_per_second() {
     let ctx = shared();
     let options = opts(&[("interval", choice("1")), ("output", choice("folder"))]);
-    let out = run_tool(&ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
+    let out = run_tool(ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
     let count = std::fs::read_dir(&out).unwrap().count();
     assert_eq!(count, 1, "1s clip at 1fps must give 1 frame");
 }
@@ -522,7 +536,7 @@ fn frames_folder_one_per_second() {
 fn frames_single_pdf() {
     let ctx = shared();
     let options = opts(&[("interval", choice("all")), ("output", choice("pdf"))]);
-    let out = run_tool(&ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
+    let out = run_tool(ctx, "video-to-frames", &ctx.path("clean.mp4"), options).expect("frames");
     assert_eq!(
         out.extension().and_then(|e| e.to_str()),
         Some("pdf"),

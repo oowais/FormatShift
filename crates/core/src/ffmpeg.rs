@@ -47,9 +47,9 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Find ffmpeg/ffprobe lives in `crate::runtime` (issue #17): override
-/// directory, system PATH, then the per-user runtime folder — never a
-/// bundled copy next to the executable.
+// Find ffmpeg/ffprobe lives in `crate::runtime` (issue #17): override
+// directory, system PATH, then the per-user runtime folder — never a
+// bundled copy next to the executable.
 
 /// Probe a media file's duration in seconds via ffprobe.
 pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64> {
@@ -179,12 +179,14 @@ pub fn spawn_monitored(
         .stderr(Stdio::piped())
         .spawn()?;
 
-    let stdout = child.stdout.take().ok_or_else(|| {
-        std::io::Error::other("failed to capture ffmpeg stdout")
-    })?;
-    let stderr = child.stderr.take().ok_or_else(|| {
-        std::io::Error::other("failed to capture ffmpeg stderr")
-    })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("failed to capture ffmpeg stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("failed to capture ffmpeg stderr"))?;
     let (tx, rx) = channel::<f32>();
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
 

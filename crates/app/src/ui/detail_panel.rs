@@ -13,11 +13,11 @@
 //! (dashed, muted, marked as coming) until the file-picking and
 //! job-submission wiring iteration, per maintainer choice.
 
-use crate::AppView;
 use crate::ui::theme;
 use crate::ui::tooltip::tooltip;
+use crate::AppView;
 use formatshift_core::types::OptionValue;
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
@@ -54,16 +54,11 @@ impl AppView {
                             .text_color(t.text_muted)
                             .child(tool.description),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.text_muted)
-                            .child(format!(
-                                "{} → .{}",
-                                tool.input_formats.join(", "),
-                                tool.output_format
-                            )),
-                    );
+                    .child(div().text_xs().text_color(t.text_muted).child(format!(
+                        "{} → .{}",
+                        tool.input_formats.join(", "),
+                        tool.output_format
+                    )));
 
                 // Input drop zone (issue #20 item 6): placeholder until
                 // the file-picking wiring iteration — dashed and muted,
@@ -183,12 +178,7 @@ impl AppView {
                                 .get(spec.id())
                                 .map(option_value_text)
                                 .unwrap_or_default();
-                            row = row.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(t.text_muted)
-                                    .child(value),
-                            );
+                            row = row.child(div().text_sm().text_color(t.text_muted).child(value));
                         }
                         scroll = scroll.child(row);
                     }
@@ -233,20 +223,16 @@ impl AppView {
 
                 // Sticky footer: Convert stays visible at any height.
                 // Issue #20 item 12b: Kit Button, primary variant.
-                let footer = div()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .p_4()
-                    .child(
-                        Button::new("convert")
-                            .primary()
-                            .label("Convert")
-                            .w_full()
-                            .large()
-                            // File picking + job submission wiring lands in
-                            // a later iteration; shown disabled until then.
-                            .disabled(true),
-                    );
+                let footer = div().border_t_1().border_color(t.border).p_4().child(
+                    Button::new("convert")
+                        .primary()
+                        .label("Convert")
+                        .w_full()
+                        .large()
+                        // File picking + job submission wiring lands in
+                        // a later iteration; shown disabled until then.
+                        .disabled(true),
+                );
 
                 d.child(header)
                     .child(drop_zone)
@@ -255,12 +241,7 @@ impl AppView {
                     .child(footer)
             });
 
-        div()
-            .flex()
-            .w_full()
-            .h_full()
-            .bg(t.surface)
-            .child(content)
+        div().flex().w_full().h_full().bg(t.surface).child(content)
     }
 }
 

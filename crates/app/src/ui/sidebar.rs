@@ -12,13 +12,13 @@
 //! width; collapsed, it renders Kit's 48px icon rail, matching the
 //! panel's snap target.
 
-use crate::AppView;
 use crate::ui::theme;
 use crate::ui::theme::{ThemeMode, ThemeTokens};
 use crate::ui::tooltip::tooltip;
+use crate::AppView;
 use formatshift_appmodel::{RuntimeKind, RuntimeStatus};
 use formatshift_core::types::Category;
-use gpui::{AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, div, prelude::*, px};
+use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement, KeyDownEvent};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem,
 };
@@ -99,8 +99,16 @@ impl AppView {
             NavGroup {
                 label: "Editors",
                 entries: vec![
-                    tool_entry("video-editor", "Video editor", "formatshift/icons/video.svg"),
-                    tool_entry("audio-cropper", "Audio cropper", "formatshift/icons/scissors.svg"),
+                    tool_entry(
+                        "video-editor",
+                        "Video editor",
+                        "formatshift/icons/video.svg",
+                    ),
+                    tool_entry(
+                        "audio-cropper",
+                        "Audio cropper",
+                        "formatshift/icons/scissors.svg",
+                    ),
                     tool_entry("image-resizer", "Image resizer", "icons/maximize.svg"),
                 ],
             },
@@ -144,7 +152,11 @@ impl AppView {
                 let active = self.nav_entry_active(kind);
                 let click_view = view.clone();
                 let icon = Icon::default().path(entry.icon);
-                let icon = if collapsed { icon.size_5() } else { icon.size_4() };
+                let icon = if collapsed {
+                    icon.size_5()
+                } else {
+                    icon.size_4()
+                };
                 let mut item = SidebarMenuItem::new(entry.label.clone())
                     .id(entry.id.clone())
                     .icon(icon)
@@ -302,10 +314,7 @@ impl AppView {
             .text_color(t.text_muted)
             .hover(|s| s.bg(t.surface_hover).text_color(t.text))
             .child(icon(theme_icon, 18., t.text_muted))
-            .tooltip(tooltip(
-                format!("Theme: {mode_label} (click to toggle)"),
-                t,
-            ))
+            .tooltip(tooltip(format!("Theme: {mode_label} (click to toggle)"), t))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.theme_mode = match this.theme_mode {
                     ThemeMode::Dark => ThemeMode::Light,

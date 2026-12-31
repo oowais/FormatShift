@@ -174,9 +174,7 @@ fn worker_loop(shared: Arc<Shared>, event_tx: Sender<EngineEvent>) {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 execute_job(&job, &cancel, &event_tx)
             }))
-            .unwrap_or_else(|_| {
-                JobOutcome::Failed(Error::Internal("the job panicked".to_string()))
-            })
+            .unwrap_or_else(|_| JobOutcome::Failed(Error::Internal("the job panicked".to_string())))
         };
         lock_recover(&shared.cancellations).remove(&job.id);
         let _ = event_tx.send(EngineEvent::Finished {
@@ -431,7 +429,7 @@ pub fn build_job_multi(
         };
         unique_output_path(&dir, first, &out_ext)
     };
-    Ok(Job::with_inputs(0, tool_id, inputs.to_vec(), output, options)?)
+    Job::with_inputs(0, tool_id, inputs.to_vec(), output, options)
 }
 
 /// Resolve the output directory: user-chosen, else the media-type default,
@@ -576,7 +574,8 @@ mod tests {
 
     #[test]
     fn unique_paths_skip_existing_and_input() {
-        let dir = std::env::temp_dir().join(format!("formatshift-test-unique-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-unique-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("clip.mp4");
         std::fs::write(&input, b"x").unwrap();
@@ -595,19 +594,16 @@ mod tests {
 
     #[test]
     fn default_dirs_match_media_type() {
-        assert!(default_output_dir(tool("mp4-to-gif"))
-            .ends_with("Videos/FormatShift"));
-        assert!(default_output_dir(tool("wav-to-mp3"))
-            .ends_with("Music/FormatShift"));
-        assert!(default_output_dir(tool("png-to-jpg"))
-            .ends_with("Pictures/FormatShift"));
-        assert!(default_output_dir(tool("jpg-to-pdf"))
-            .ends_with("Documents/FormatShift"));
+        assert!(default_output_dir(tool("mp4-to-gif")).ends_with("Videos/FormatShift"));
+        assert!(default_output_dir(tool("wav-to-mp3")).ends_with("Music/FormatShift"));
+        assert!(default_output_dir(tool("png-to-jpg")).ends_with("Pictures/FormatShift"));
+        assert!(default_output_dir(tool("jpg-to-pdf")).ends_with("Documents/FormatShift"));
     }
 
     #[test]
     fn build_job_rejects_wrong_input_format() {
-        let dir = std::env::temp_dir().join(format!("formatshift-test-buildjob-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-buildjob-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("song.mp3");
         std::fs::write(&input, b"x").unwrap();
@@ -621,10 +617,8 @@ mod tests {
 
     #[test]
     fn multi_input_jobs_reject_empty_and_unsupported_tools() {
-        let dir = std::env::temp_dir().join(format!(
-            "formatshift-test-multi-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-multi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.jpg");
         let b = dir.join("b.jpg");
@@ -640,9 +634,8 @@ mod tests {
         // Several inputs for a single-input tool: rejected instead of
         // silently ignoring the extra inputs.
         for tool in ["mp4-to-gif", "image-resizer"] {
-            let err =
-                build_job_multi(tool, &[a.clone(), b.clone()], Options::new(), Some(&dir))
-                    .unwrap_err();
+            let err = build_job_multi(tool, &[a.clone(), b.clone()], Options::new(), Some(&dir))
+                .unwrap_err();
             assert!(
                 err.to_string().contains("one input per job"),
                 "{tool}: unexpected: {err}"
@@ -650,10 +643,13 @@ mod tests {
         }
 
         // The image → PDF tools accept several inputs.
-        assert!(
-            build_job_multi("jpg-to-pdf", &[a.clone(), b.clone()], Options::new(), Some(&dir))
-                .is_ok()
-        );
+        assert!(build_job_multi(
+            "jpg-to-pdf",
+            &[a.clone(), b.clone()],
+            Options::new(),
+            Some(&dir)
+        )
+        .is_ok());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

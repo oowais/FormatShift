@@ -69,14 +69,15 @@ fn multi_streams(kinds: &[(&str, &str)]) -> StreamInfo {
 
 /// Assert `args` contains `pair` as consecutive elements.
 fn assert_pair(args: &[String], a: &str, b: &str) {
-    let found = args
-        .windows(2)
-        .any(|w| w[0] == a && w[1] == b);
+    let found = args.windows(2).any(|w| w[0] == a && w[1] == b);
     assert!(found, "expected pair [{a}, {b}] in {args:?}");
 }
 
 fn assert_absent(args: &[String], flag: &str) {
-    assert!(!args.iter().any(|a| a == flag), "did not expect {flag} in {args:?}");
+    assert!(
+        !args.iter().any(|a| a == flag),
+        "did not expect {flag} in {args:?}"
+    );
 }
 
 #[test]
@@ -105,8 +106,14 @@ fn gif_defaults_match_reference_spec() {
         .map(|w| w[1].clone())
         .expect("-vf present");
     assert!(vf.contains("fps=15"), "default 15 fps: {vf}");
-    assert!(vf.contains("scale=480:-1:flags=lanczos"), "default width 480: {vf}");
-    assert!(vf.contains("palettegen") && vf.contains("paletteuse"), "palette flow: {vf}");
+    assert!(
+        vf.contains("scale=480:-1:flags=lanczos"),
+        "default width 480: {vf}"
+    );
+    assert!(
+        vf.contains("palettegen") && vf.contains("paletteuse"),
+        "palette flow: {vf}"
+    );
     assert_pair(&args, "-loop", "0");
     assert_pair(&args, "-map_metadata", "-1");
     assert_eq!(args.last().unwrap(), "output.bin");
@@ -256,11 +263,17 @@ fn remux_planned_when_codecs_fit_container() {
 fn remux_rejected_when_codecs_do_not_fit() {
     // VP9 does not belong in MP4.
     let webm_to_mp4 = find_tool("webm-to-mp4").unwrap();
-    assert!(!plan_remux(webm_to_mp4, &streams(Some("vp9"), Some("opus"))));
+    assert!(!plan_remux(
+        webm_to_mp4,
+        &streams(Some("vp9"), Some("opus"))
+    ));
 
     // H.264 does not belong in WebM.
     let mp4_to_webm = find_tool("mp4-to-webm").unwrap();
-    assert!(!plan_remux(mp4_to_webm, &streams(Some("h264"), Some("aac"))));
+    assert!(!plan_remux(
+        mp4_to_webm,
+        &streams(Some("h264"), Some("aac"))
+    ));
 
     // DTS audio does not belong in MP4.
     let mkv_to_mp4 = find_tool("mkv-to-mp4").unwrap();
@@ -296,7 +309,10 @@ fn remux_args_are_stream_copy() {
     assert_pair(&args, "-map", "0:a?");
     assert!(args.iter().any(|a| a == "-sn"), "subs dropped: {args:?}");
     assert!(args.iter().any(|a| a == "-dn"), "data dropped: {args:?}");
-    assert!(!args.iter().any(|a| a == "libx264"), "no re-encode: {args:?}");
+    assert!(
+        !args.iter().any(|a| a == "libx264"),
+        "no re-encode: {args:?}"
+    );
 }
 
 #[test]
@@ -305,28 +321,16 @@ fn remux_checks_every_stream_and_ignores_subtitles() {
 
     // h264 + aac + subrip: subtitles are dropped by the explicit maps, so
     // the remux is still planned (and succeeds at runtime).
-    let with_subs = multi_streams(&[
-        ("video", "h264"),
-        ("audio", "aac"),
-        ("subtitle", "subrip"),
-    ]);
+    let with_subs = multi_streams(&[("video", "h264"), ("audio", "aac"), ("subtitle", "subrip")]);
     assert!(plan_remux(mkv_to_mp4, &with_subs));
 
     // A second, container-incompatible audio track blocks the remux: every
     // mapped stream must fit the target, not just the first one probed.
-    let two_audio = multi_streams(&[
-        ("video", "h264"),
-        ("audio", "aac"),
-        ("audio", "dts"),
-    ]);
+    let two_audio = multi_streams(&[("video", "h264"), ("audio", "aac"), ("audio", "dts")]);
     assert!(!plan_remux(mkv_to_mp4, &two_audio));
 
     // A second, incompatible video track blocks it too.
-    let two_video = multi_streams(&[
-        ("video", "h264"),
-        ("video", "vp9"),
-        ("audio", "aac"),
-    ]);
+    let two_video = multi_streams(&[("video", "h264"), ("video", "vp9"), ("audio", "aac")]);
     assert!(!plan_remux(mkv_to_mp4, &two_video));
 
     // No video stream at all: never a remux.

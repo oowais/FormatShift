@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 static OUT_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -126,9 +126,21 @@ impl Ctx {
 
         // -- Video ---------------------------------------------------------
         self.run_ffmpeg(&[
-            "-f", "lavfi", "-i", "testsrc=duration=1:size=128x96:rate=10",
-            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=128x96:rate=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
             "@video.mp4",
         ]);
         ok("video.mp4", true);
@@ -139,39 +151,68 @@ impl Ctx {
         }
 
         let success = self.try_ffmpeg(&[
-            "-i", "@video.mp4",
-            "-c:v", "libvpx-vp9", "-crf", "40", "-b:v", "0",
-            "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
-            "-c:a", "libopus",
+            "-i",
+            "@video.mp4",
+            "-c:v",
+            "libvpx-vp9",
+            "-crf",
+            "40",
+            "-b:v",
+            "0",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "8",
+            "-row-mt",
+            "1",
+            "-c:a",
+            "libopus",
             "@video.webm",
         ]);
         ok("video.webm", success);
 
         let success = self.try_ffmpeg(&[
-            "-i", "@video.mp4",
-            "-c:v", "wmv2", "-c:a", "wmav2",
+            "-i",
+            "@video.mp4",
+            "-c:v",
+            "wmv2",
+            "-c:a",
+            "wmav2",
             "@video.wmv",
         ]);
         ok("video.wmv", success);
 
         let success = self.try_ffmpeg(&[
-            "-i", "@video.mp4",
-            "-r", "25", "-c:v", "mpeg1video", "-c:a", "mp2",
+            "-i",
+            "@video.mp4",
+            "-r",
+            "25",
+            "-c:v",
+            "mpeg1video",
+            "-c:a",
+            "mp2",
             "@video.mpg",
         ]);
         ok("video.mpg", success);
 
         let success = self.try_ffmpeg(&[
-            "-i", "@video.mp4",
-            "-c:v", "h263", "-c:a", "aac",
+            "-i",
+            "@video.mp4",
+            "-c:v",
+            "h263",
+            "-c:a",
+            "aac",
             "@video.3gp",
         ]);
         ok("video.3gp", success);
 
         let success = self.try_ffmpeg(&[
-            "-i", "@video.mp4",
-            "-vf", "fps=10,scale=96:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-            "-loop", "0",
+            "-i",
+            "@video.mp4",
+            "-vf",
+            "fps=10,scale=96:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+            "-loop",
+            "0",
             "@video.gif",
         ]);
         ok("video.gif", success);
@@ -196,7 +237,14 @@ impl Ctx {
 
         // -- Images (image crate) -------------------------------------------
         let img = gradient_image(64, 64);
-        for name in ["image.png", "image.jpg", "image.bmp", "image.tiff", "image.ico", "image.webp"] {
+        for name in [
+            "image.png",
+            "image.jpg",
+            "image.bmp",
+            "image.tiff",
+            "image.ico",
+            "image.webp",
+        ] {
             let success = image::DynamicImage::ImageRgba8(img.clone())
                 .save(p(name))
                 .is_ok();
@@ -205,8 +253,12 @@ impl Ctx {
 
         // AVIF sample via the runtime FFmpeg (native HEIF muxer).
         let success = self.try_ffmpeg(&[
-            "-i", "@image.png",
-            "-c:v", "libaom-av1", "-cpu-used", "8",
+            "-i",
+            "@image.png",
+            "-c:v",
+            "libaom-av1",
+            "-cpu-used",
+            "8",
             "@image.avif",
         ]);
         ok("image.avif", success);
@@ -220,7 +272,7 @@ impl Ctx {
                 heic_rs::DEFAULT_MAX_PIXELS,
             )
             .map_err(|e| e.to_string())?;
-            for (i, px) in himg.data.chunks_exact_mut(3).enumerate() {
+            for (i, px) in himg.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 px[0] = (i % 256) as u8;
                 px[1] = 100;
                 px[2] = 200;
@@ -332,7 +384,10 @@ fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, 
             .recv_timeout(Duration::from_secs(120))
             .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
                     JobOutcome::Cancelled => Err(Error::Cancelled),
@@ -368,57 +423,297 @@ struct Case {
 
 const CASES: &[Case] = &[
     // Video (16)
-    Case { tool: "mp4-to-gif", input: "video.mp4", out_ext: "gif", expect: Expect::Magic(b"GIF8") },
-    Case { tool: "mov-to-mp4", input: "video.mov", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "mp4-to-mov", input: "video.mp4", out_ext: "mov", expect: Expect::Codec("h264") },
-    Case { tool: "mkv-to-mp4", input: "video.mkv", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "avi-to-mp4", input: "video.avi", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "webm-to-mp4", input: "video.webm", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "mp4-to-webm", input: "video.mp4", out_ext: "webm", expect: Expect::Codec("vp9") },
-    Case { tool: "gif-to-mp4", input: "video.gif", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "mov-to-gif", input: "video.mov", out_ext: "gif", expect: Expect::Magic(b"GIF8") },
-    Case { tool: "webm-to-gif", input: "video.webm", out_ext: "gif", expect: Expect::Magic(b"GIF8") },
-    Case { tool: "mp4-to-mkv", input: "video.mp4", out_ext: "mkv", expect: Expect::Codec("h264") },
-    Case { tool: "mp4-to-avi", input: "video.mp4", out_ext: "avi", expect: Expect::Codec("mpeg4") },
-    Case { tool: "wmv-to-mp4", input: "video.wmv", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "flv-to-mp4", input: "video.flv", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "mpg-to-mp4", input: "video.mpg", out_ext: "mp4", expect: Expect::Codec("h264") },
-    Case { tool: "3gp-to-mp4", input: "video.3gp", out_ext: "mp4", expect: Expect::Codec("h264") },
+    Case {
+        tool: "mp4-to-gif",
+        input: "video.mp4",
+        out_ext: "gif",
+        expect: Expect::Magic(b"GIF8"),
+    },
+    Case {
+        tool: "mov-to-mp4",
+        input: "video.mov",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mp4-to-mov",
+        input: "video.mp4",
+        out_ext: "mov",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mkv-to-mp4",
+        input: "video.mkv",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "avi-to-mp4",
+        input: "video.avi",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "webm-to-mp4",
+        input: "video.webm",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mp4-to-webm",
+        input: "video.mp4",
+        out_ext: "webm",
+        expect: Expect::Codec("vp9"),
+    },
+    Case {
+        tool: "gif-to-mp4",
+        input: "video.gif",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mov-to-gif",
+        input: "video.mov",
+        out_ext: "gif",
+        expect: Expect::Magic(b"GIF8"),
+    },
+    Case {
+        tool: "webm-to-gif",
+        input: "video.webm",
+        out_ext: "gif",
+        expect: Expect::Magic(b"GIF8"),
+    },
+    Case {
+        tool: "mp4-to-mkv",
+        input: "video.mp4",
+        out_ext: "mkv",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mp4-to-avi",
+        input: "video.mp4",
+        out_ext: "avi",
+        expect: Expect::Codec("mpeg4"),
+    },
+    Case {
+        tool: "wmv-to-mp4",
+        input: "video.wmv",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "flv-to-mp4",
+        input: "video.flv",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "mpg-to-mp4",
+        input: "video.mpg",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
+    Case {
+        tool: "3gp-to-mp4",
+        input: "video.3gp",
+        out_ext: "mp4",
+        expect: Expect::Codec("h264"),
+    },
     // Audio (13)
-    Case { tool: "mp4-to-mp3", input: "video.mp4", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "wav-to-mp3", input: "audio.wav", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "mp3-to-wav", input: "audio.mp3", out_ext: "wav", expect: Expect::Codec("pcm_s16le") },
-    Case { tool: "m4a-to-mp3", input: "audio.m4a", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "flac-to-mp3", input: "audio.flac", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "ogg-to-mp3", input: "audio.ogg", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "opus-to-mp3", input: "audio.opus", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "wma-to-mp3", input: "audio.wma", out_ext: "mp3", expect: Expect::Codec("mp3") },
-    Case { tool: "mp4-to-wav", input: "video.mp4", out_ext: "wav", expect: Expect::Codec("pcm_s16le") },
-    Case { tool: "wav-to-flac", input: "audio.wav", out_ext: "flac", expect: Expect::Codec("flac") },
-    Case { tool: "flac-to-wav", input: "audio.flac", out_ext: "wav", expect: Expect::Codec("pcm_s16le") },
-    Case { tool: "mp3-to-m4a", input: "audio.mp3", out_ext: "m4a", expect: Expect::Codec("aac") },
-    Case { tool: "mp3-to-ogg", input: "audio.mp3", out_ext: "ogg", expect: Expect::Codec("vorbis") },
+    Case {
+        tool: "mp4-to-mp3",
+        input: "video.mp4",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "wav-to-mp3",
+        input: "audio.wav",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "mp3-to-wav",
+        input: "audio.mp3",
+        out_ext: "wav",
+        expect: Expect::Codec("pcm_s16le"),
+    },
+    Case {
+        tool: "m4a-to-mp3",
+        input: "audio.m4a",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "flac-to-mp3",
+        input: "audio.flac",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "ogg-to-mp3",
+        input: "audio.ogg",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "opus-to-mp3",
+        input: "audio.opus",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "wma-to-mp3",
+        input: "audio.wma",
+        out_ext: "mp3",
+        expect: Expect::Codec("mp3"),
+    },
+    Case {
+        tool: "mp4-to-wav",
+        input: "video.mp4",
+        out_ext: "wav",
+        expect: Expect::Codec("pcm_s16le"),
+    },
+    Case {
+        tool: "wav-to-flac",
+        input: "audio.wav",
+        out_ext: "flac",
+        expect: Expect::Codec("flac"),
+    },
+    Case {
+        tool: "flac-to-wav",
+        input: "audio.flac",
+        out_ext: "wav",
+        expect: Expect::Codec("pcm_s16le"),
+    },
+    Case {
+        tool: "mp3-to-m4a",
+        input: "audio.mp3",
+        out_ext: "m4a",
+        expect: Expect::Codec("aac"),
+    },
+    Case {
+        tool: "mp3-to-ogg",
+        input: "audio.mp3",
+        out_ext: "ogg",
+        expect: Expect::Codec("vorbis"),
+    },
     // Image (14)
-    Case { tool: "png-to-jpg", input: "image.png", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "jpg-to-png", input: "image.jpg", out_ext: "png", expect: Expect::Image },
-    Case { tool: "heic-to-jpg", input: "image.heic", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "webp-to-png", input: "image.webp", out_ext: "png", expect: Expect::Image },
-    Case { tool: "png-to-webp", input: "image.png", out_ext: "webp", expect: Expect::Image },
-    Case { tool: "svg-to-png", input: "image.svg", out_ext: "png", expect: Expect::Image },
-    Case { tool: "psd-to-png", input: "image.psd", out_ext: "png", expect: Expect::Image },
-    Case { tool: "png-to-ico", input: "image.png", out_ext: "ico", expect: Expect::Image },
-    Case { tool: "webp-to-jpg", input: "image.webp", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "jpg-to-webp", input: "image.jpg", out_ext: "webp", expect: Expect::Image },
-    Case { tool: "heic-to-png", input: "image.heic", out_ext: "png", expect: Expect::Image },
-    Case { tool: "avif-to-jpg", input: "image.avif", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "tiff-to-jpg", input: "image.tiff", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "bmp-to-png", input: "image.bmp", out_ext: "png", expect: Expect::Image },
+    Case {
+        tool: "png-to-jpg",
+        input: "image.png",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "jpg-to-png",
+        input: "image.jpg",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "heic-to-jpg",
+        input: "image.heic",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "webp-to-png",
+        input: "image.webp",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "png-to-webp",
+        input: "image.png",
+        out_ext: "webp",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "svg-to-png",
+        input: "image.svg",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "psd-to-png",
+        input: "image.psd",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "png-to-ico",
+        input: "image.png",
+        out_ext: "ico",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "webp-to-jpg",
+        input: "image.webp",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "jpg-to-webp",
+        input: "image.jpg",
+        out_ext: "webp",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "heic-to-png",
+        input: "image.heic",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "avif-to-jpg",
+        input: "image.avif",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "tiff-to-jpg",
+        input: "image.tiff",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "bmp-to-png",
+        input: "image.bmp",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
     // Documents (5)
-    Case { tool: "jpg-to-pdf", input: "image.jpg", out_ext: "pdf", expect: Expect::Pdf },
-    Case { tool: "pdf-to-jpg", input: "doc.pdf", out_ext: "jpg", expect: Expect::Image },
-    Case { tool: "png-to-pdf", input: "image.png", out_ext: "pdf", expect: Expect::Pdf },
-    Case { tool: "heic-to-pdf", input: "image.heic", out_ext: "pdf", expect: Expect::Pdf },
-    Case { tool: "pdf-to-png", input: "doc.pdf", out_ext: "png", expect: Expect::Image },
+    Case {
+        tool: "jpg-to-pdf",
+        input: "image.jpg",
+        out_ext: "pdf",
+        expect: Expect::Pdf,
+    },
+    Case {
+        tool: "pdf-to-jpg",
+        input: "doc.pdf",
+        out_ext: "jpg",
+        expect: Expect::Image,
+    },
+    Case {
+        tool: "png-to-pdf",
+        input: "image.png",
+        out_ext: "pdf",
+        expect: Expect::Pdf,
+    },
+    Case {
+        tool: "heic-to-pdf",
+        input: "image.heic",
+        out_ext: "pdf",
+        expect: Expect::Pdf,
+    },
+    Case {
+        tool: "pdf-to-png",
+        input: "doc.pdf",
+        out_ext: "png",
+        expect: Expect::Image,
+    },
 ];
 
 #[test]
@@ -428,7 +723,8 @@ fn case_table_covers_all_48_converters() {
         let tool = find_tool(case.tool)
             .unwrap_or_else(|| panic!("unknown tool in case table: {}", case.tool));
         assert!(
-            tool.input_formats.contains(&case.input.rsplit('.').next().unwrap()),
+            tool.input_formats
+                .contains(&case.input.rsplit('.').next().unwrap()),
             "{}: input {} not accepted",
             case.tool,
             case.input
@@ -497,7 +793,10 @@ fn verify(ctx: &Ctx, case: &Case, out: &Path) -> Result<(), String> {
         Expect::Magic(magic) => {
             let bytes = std::fs::read(out).map_err(|e| e.to_string())?;
             if !bytes.starts_with(magic) {
-                return Err(format!("bad magic bytes: {:?}", &bytes[..bytes.len().min(8)]));
+                return Err(format!(
+                    "bad magic bytes: {:?}",
+                    &bytes[..bytes.len().min(8)]
+                ));
             }
         }
         Expect::Image => {
@@ -523,8 +822,16 @@ fn progress_events_flow_during_conversion() {
     // A longer video so progress updates have time to arrive.
     let long = ctx.path("long.mp4");
     ctx.run_ffmpeg(&[
-        "-f", "lavfi", "-i", "testsrc=duration=8:size=640x360:rate=30",
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=8:size=640x360:rate=30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
         long.to_str().unwrap(),
     ]);
 
@@ -541,17 +848,29 @@ fn progress_events_flow_during_conversion() {
             .recv_timeout(Duration::from_secs(120))
             .expect("timed out waiting for events")
         {
-            EngineEvent::Progress { job_id: id, fraction } if id == job_id => {
-                assert!(fraction > 0.0 && fraction <= 1.0, "fraction in range: {fraction}");
+            EngineEvent::Progress {
+                job_id: id,
+                fraction,
+            } if id == job_id => {
+                assert!(
+                    fraction > 0.0 && fraction <= 1.0,
+                    "fraction in range: {fraction}"
+                );
                 saw_progress = true;
             }
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => break outcome,
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => break outcome,
             _ => {}
         }
     };
     engine.shutdown();
 
-    assert!(matches!(outcome, JobOutcome::Done(_)), "job failed: {outcome:?}");
+    assert!(
+        matches!(outcome, JobOutcome::Done(_)),
+        "job failed: {outcome:?}"
+    );
     assert!(saw_progress, "expected at least one progress event");
 }
 
@@ -560,8 +879,16 @@ fn cancellation_kills_running_job_and_deletes_partial_output() {
     let ctx = shared();
     let long = ctx.path("long-cancel.mp4");
     ctx.run_ffmpeg(&[
-        "-f", "lavfi", "-i", "testsrc=duration=20:size=1280x720:rate=30",
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=20:size=1280x720:rate=30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
         long.to_str().unwrap(),
     ]);
 
@@ -580,7 +907,10 @@ fn cancellation_kills_running_job_and_deletes_partial_output() {
             .recv_timeout(Duration::from_secs(120))
             .expect("timed out waiting for events")
         {
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => break outcome,
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => break outcome,
             _ => {}
         }
     };
@@ -651,10 +981,22 @@ fn remux_with_subtitles_drops_subs_and_keeps_av() {
     let mkv = ctx.path("video_subs.mkv");
     ctx.run_ffmpeg(&[
         "-y",
-        "-i", "@video.mp4",
-        "-i", "@subs.srt",
-        "-map", "0:v", "-map", "0:a", "-map", "1",
-        "-c:v", "copy", "-c:a", "copy", "-c:s", "srt",
+        "-i",
+        "@video.mp4",
+        "-i",
+        "@subs.srt",
+        "-map",
+        "0:v",
+        "-map",
+        "0:a",
+        "-map",
+        "1",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-c:s",
+        "srt",
         "@video_subs.mkv",
     ]);
 

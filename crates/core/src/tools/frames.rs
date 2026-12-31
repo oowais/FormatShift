@@ -88,10 +88,7 @@ fn extract(
         }
     };
     let pattern = out_dir.join("frame-%04d.jpg");
-    let mut args: Vec<String> = vec![
-        "-i".into(),
-        job.input.to_string_lossy().to_string(),
-    ];
+    let mut args: Vec<String> = vec!["-i".into(), job.input.to_string_lossy().to_string()];
     if let Some(fps) = fps {
         args.extend(["-vf".into(), format!("fps={fps}")]);
     }
@@ -103,12 +100,7 @@ fn extract(
     run_ffmpeg_argv(job, cancel, event_tx, bin, args)?;
     let count = std::fs::read_dir(out_dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .and_then(|e| e.to_str())
-                == Some("jpg")
-        })
+        .filter(|e| e.path().extension().and_then(|e| e.to_str()) == Some("jpg"))
         .count();
     if count == 0 {
         return Err(Error::Decode("no frames were extracted".to_string()));

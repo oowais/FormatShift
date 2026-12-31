@@ -70,7 +70,10 @@ pub fn build_video_editor_args(
                 }
                 AspectMode::Bars => {
                     let (cw, ch) = fit_canvas(info.width, info.height, rw, rh);
-                    args.extend(["-vf".into(), format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")]);
+                    args.extend([
+                        "-vf".into(),
+                        format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black"),
+                    ]);
                 }
             }
         }
@@ -132,7 +135,9 @@ fn parse_ratio(ratio: &str) -> Result<(u32, u32)> {
         .parse()
         .map_err(|_| Error::InvalidOption(format!("invalid aspect ratio: {ratio}")))?;
     if w == 0 || h == 0 {
-        return Err(Error::InvalidOption(format!("invalid aspect ratio: {ratio}")));
+        return Err(Error::InvalidOption(format!(
+            "invalid aspect ratio: {ratio}"
+        )));
     }
     Ok((w, h))
 }
@@ -368,7 +373,8 @@ fn apply_aspect(img: &RgbaImage, rw: u32, rh: u32, mode: AspectMode) -> RgbaImag
             let (fw, fh) = fit_canvas(iw, ih, rw, rh);
             let mut canvas = RgbaImage::from_pixel(fw, fh, image::Rgba([255, 255, 255, 255]));
             let (rw2, rh2) = fit_within(iw, ih, fw, fh);
-            let resized = image::imageops::resize(img, rw2, rh2, image::imageops::FilterType::Lanczos3);
+            let resized =
+                image::imageops::resize(img, rw2, rh2, image::imageops::FilterType::Lanczos3);
             let x = (fw - rw2) / 2;
             let y = (fh - rh2) / 2;
             image::imageops::overlay(&mut canvas, &resized, x.into(), y.into());
@@ -377,7 +383,8 @@ fn apply_aspect(img: &RgbaImage, rw: u32, rh: u32, mode: AspectMode) -> RgbaImag
         AspectMode::Blur => {
             // Background: cover-scaled, center-cropped, blurred.
             let (bw, bh) = fit_within_cover(iw, ih, cw, ch);
-            let bg_scaled = image::imageops::resize(img, bw, bh, image::imageops::FilterType::Lanczos3);
+            let bg_scaled =
+                image::imageops::resize(img, bw, bh, image::imageops::FilterType::Lanczos3);
             let x = (bw.saturating_sub(cw)) / 2;
             let y = (bh.saturating_sub(ch)) / 2;
             let bg = image::imageops::crop_imm(&bg_scaled, x, y, cw.min(bw), ch.min(bh)).to_image();

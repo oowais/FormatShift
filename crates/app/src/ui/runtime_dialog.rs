@@ -6,10 +6,10 @@
 //! where, Progress shows cancellable progress, Error surfaces readable
 //! failures with a retry path.
 
-use crate::AppView;
 use crate::ui::theme;
+use crate::AppView;
 use formatshift_appmodel::{DialogPhase, RuntimeKind};
-use gpui::{Context, FontWeight, IntoElement, WeakEntity, div, prelude::*, px};
+use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement, WeakEntity};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use std::time::Duration;
 
@@ -40,12 +40,7 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child(title),
-            );
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child(title));
 
         match phase {
             DialogPhase::Confirm => {
@@ -131,12 +126,7 @@ impl AppView {
                     .unwrap_or("Unknown error")
                     .to_string();
                 card = card
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(t.error)
-                            .child(message),
-                    )
+                    .child(div().text_sm().text_color(t.error).child(message))
                     .child(
                         div()
                             .flex()
@@ -183,15 +173,14 @@ impl AppView {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                let active = match this.update(cx, |view, cx| {
-                    view.model.poll_download();
-                    cx.notify();
-                    view.model.download_active()
-                }) {
-                    Ok(active) => active,
+                let active = this
+                    .update(cx, |view, cx| {
+                        view.model.poll_download();
+                        cx.notify();
+                        view.model.download_active()
+                    })
                     // View was dropped (window closed): stop polling.
-                    Err(_) => false,
-                };
+                    .unwrap_or_default();
                 if !active {
                     break;
                 }

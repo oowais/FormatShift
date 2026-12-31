@@ -167,11 +167,23 @@ pub fn build_ffmpeg_args(
         }
         // -- Audio → WAV ------------------------------------------------------
         "mp3-to-wav" | "flac-to-wav" | "mp4-to-wav" => {
-            args.extend(["-i".into(), in_s, "-vn".into(), "-c:a".into(), "pcm_s16le".into()]);
+            args.extend([
+                "-i".into(),
+                in_s,
+                "-vn".into(),
+                "-c:a".into(),
+                "pcm_s16le".into(),
+            ]);
         }
         // -- WAV → FLAC -------------------------------------------------------
         "wav-to-flac" => {
-            args.extend(["-i".into(), in_s, "-vn".into(), "-c:a".into(), "flac".into()]);
+            args.extend([
+                "-i".into(),
+                in_s,
+                "-vn".into(),
+                "-c:a".into(),
+                "flac".into(),
+            ]);
         }
         // -- MP3 → M4A (AAC) --------------------------------------------------
         "mp3-to-m4a" => {
@@ -305,9 +317,7 @@ fn input_is_video_container(tool: &Tool) -> bool {
     const VIDEO_EXTS: &[&str] = &[
         "mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "gif",
     ];
-    tool.input_formats
-        .iter()
-        .any(|f| VIDEO_EXTS.contains(f))
+    tool.input_formats.iter().any(|f| VIDEO_EXTS.contains(f))
 }
 
 fn video_crf(options: &Options) -> &'static str {
@@ -465,7 +475,10 @@ fn decode_psd(input: &Path) -> Result<RgbaImage> {
         .map_err(|e| Error::Decode(format!("invalid PSD {}: {e}", input.display())))?;
     let (width, height) = (psd.width(), psd.height());
     RgbaImage::from_raw(width, height, psd.rgba()).ok_or_else(|| {
-        Error::Decode(format!("PSD {} has inconsistent dimensions", input.display()))
+        Error::Decode(format!(
+            "PSD {} has inconsistent dimensions",
+            input.display()
+        ))
     })
 }
 
@@ -524,7 +537,7 @@ fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage> {
 /// Convert premultiplied RGBA bytes to straight alpha.
 fn demultiply(data: Vec<u8>, width: u32, height: u32) -> Result<RgbaImage> {
     let mut out = Vec::with_capacity(data.len());
-    for px in data.chunks_exact(4) {
+    for px in data.as_chunks::<4>().0 {
         let a = px[3] as u16;
         if a == 0 || a == 255 {
             out.extend_from_slice(px);
@@ -706,10 +719,7 @@ pub fn run_document_tool(tool: &Tool, job: &Job, cancel: &AtomicBool) -> Result<
             pdf::write_pdf(&entries, page, &job.output)
         }
         "pdf-to-jpg" | "pdf-to-png" => {
-            let dpi = options
-                .choice("dpi", "150")
-                .parse::<f32>()
-                .unwrap_or(150.0);
+            let dpi = options.choice("dpi", "150").parse::<f32>().unwrap_or(150.0);
             render_pdf_pages(&job.input, &job.output, dpi, tool.output_format, cancel)
         }
         other => Err(Error::Unsupported(format!(

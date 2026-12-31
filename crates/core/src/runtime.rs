@@ -6,6 +6,7 @@
 //!   2. the per-user runtime directory, where the app stores a pinned
 //!      runtime it downloaded with the user's consent (download manager
 //!      lands with the next #17 step).
+//!
 //! The old bundled-next-to-the-exe walk-up was removed. Every candidate is
 //! capability-checked per tool before use (result cached per binary
 //! version); when no candidate can serve a tool, `Error::RuntimeRequired`
@@ -172,8 +173,11 @@ fn version_string(ffmpeg: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn caps_cache() -> &'static Mutex<HashMap<(PathBuf, String), Arc<Caps>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), Arc<Caps>>>> = OnceLock::new();
+/// Cached capabilities per (binary path, version).
+type CapsCache = HashMap<(PathBuf, String), Arc<Caps>>;
+
+fn caps_cache() -> &'static Mutex<CapsCache> {
+    static CACHE: OnceLock<Mutex<CapsCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -287,7 +291,11 @@ fn resolve_impl(
                         source: *source,
                     });
                 }
-                problems.push(format!("{} lacks {}", bin.ffmpeg.display(), missing.join(", ")));
+                problems.push(format!(
+                    "{} lacks {}",
+                    bin.ffmpeg.display(),
+                    missing.join(", ")
+                ));
             }
             Err(e) => problems.push(format!("{} unreadable: {e}", bin.ffmpeg.display())),
         }
@@ -305,12 +313,9 @@ fn resolve_impl(
 
 /// Resolve a runtime that can serve `tool`, checking capabilities.
 pub fn resolve_for_tool(tool: &Tool) -> Result<Runtime> {
-    resolve_impl(
-        tool.id,
-        &required_caps(tool),
-        candidates(),
-        &|p| caps_for(p),
-    )
+    resolve_impl(tool.id, &required_caps(tool), candidates(), &|p| {
+        caps_for(p)
+    })
 }
 
 /// Resolve any available runtime without capability checks. Used by tests
@@ -520,11 +525,15 @@ mod tests {
     #[test]
     fn every_ffmpeg_routed_tool_declares_caps() {
         for tool in TOOLS {
-            let needs = matches!(
-                tool.kind,
-                ToolKind::Ffmpeg | ToolKind::Frames
-            ) || matches!(tool.id, "video-editor" | "audio-cropper" | "privacy-cleaner")
-                || tool.input_formats.iter().any(|f| matches!(*f, "heic" | "heif" | "avif"))
+            let needs = matches!(tool.kind, ToolKind::Ffmpeg | ToolKind::Frames)
+                || matches!(
+                    tool.id,
+                    "video-editor" | "audio-cropper" | "privacy-cleaner"
+                )
+                || tool
+                    .input_formats
+                    .iter()
+                    .any(|f| matches!(*f, "heic" | "heif" | "avif"))
                 || tool.output_format == "webp";
             if needs {
                 assert!(

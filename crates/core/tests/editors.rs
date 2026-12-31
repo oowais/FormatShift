@@ -4,9 +4,7 @@
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
 use formatshift_core::error::Error;
 use formatshift_core::ffmpeg::{self, StreamInfo};
-use formatshift_core::tools::editors::{
-    build_audio_cropper_args, build_video_editor_args,
-};
+use formatshift_core::tools::editors::{build_audio_cropper_args, build_video_editor_args};
 use formatshift_core::types::{AspectMode, OptionValue, Options};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -96,7 +94,10 @@ fn video_editor_trim_and_mute() {
     assert_pair(&args, "-ss", "0.5");
     assert_pair(&args, "-to", "1.5");
     assert!(args.iter().any(|a| a == "-an"), "muted: {args:?}");
-    assert!(!args.windows(2).any(|w| w[0] == "-c:a"), "no audio encode when muted");
+    assert!(
+        !args.windows(2).any(|w| w[0] == "-c:a"),
+        "no audio encode when muted"
+    );
     assert!(
         !args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a?"),
         "no audio map when muted: {args:?}"
@@ -151,13 +152,9 @@ fn video_editor_aspect_blur_uses_filter_complex() {
 #[test]
 fn audio_cropper_segment_and_codec() {
     let options = opts(&[("segment", range("0.2", "0.8"))]);
-    let args = build_audio_cropper_args(
-        Path::new("in.wav"),
-        Path::new("out.wav"),
-        &options,
-        &info(),
-    )
-    .unwrap();
+    let args =
+        build_audio_cropper_args(Path::new("in.wav"), Path::new("out.wav"), &options, &info())
+            .unwrap();
     assert_pair(&args, "-ss", "0.2");
     assert_pair(&args, "-to", "0.8");
     assert_pair(&args, "-c:a", "pcm_s16le");
@@ -179,13 +176,9 @@ fn audio_cropper_fades() {
         ("fade_in", OptionValue::Bool(true)),
         ("fade_out", OptionValue::Bool(true)),
     ]);
-    let args = build_audio_cropper_args(
-        Path::new("in.wav"),
-        Path::new("out.wav"),
-        &options,
-        &info(),
-    )
-    .unwrap();
+    let args =
+        build_audio_cropper_args(Path::new("in.wav"), Path::new("out.wav"), &options, &info())
+            .unwrap();
     let af = args
         .windows(2)
         .find(|w| w[0] == "-af")
@@ -210,10 +203,9 @@ impl Ctx {
     }
 
     fn out_dir(&self) -> PathBuf {
-        let dir = self.dir.join(format!(
-            "out-{}",
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
+        let dir = self
+            .dir
+            .join(format!("out-{}", COUNTER.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -221,8 +213,14 @@ impl Ctx {
     fn probe_dims(&self, path: &Path) -> (u32, u32) {
         let output = Command::new(&self.bin.ffprobe)
             .args([
-                "-v", "error", "-select_streams", "v:0", "-show_entries",
-                "stream=width,height", "-of", "csv=p=0:s=x",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0:s=x",
             ])
             .arg(path)
             .output()
@@ -238,7 +236,12 @@ impl Ctx {
     fn probe_codecs(&self, path: &Path) -> String {
         let output = Command::new(&self.bin.ffprobe)
             .args([
-                "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
             ])
             .arg(path)
             .output()
@@ -277,14 +280,31 @@ fn setup() -> Ctx {
     let v = ctx.path("video.mp4");
     let a = ctx.path("audio.wav");
     run(&[
-        "-f", "lavfi", "-i", "testsrc=duration=1:size=128x96:rate=10",
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=1:size=128x96:rate=10",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
         v.to_str().unwrap(),
     ]);
     run(&[
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-        "-c:a", "pcm_s16le", a.to_str().unwrap(),
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:a",
+        "pcm_s16le",
+        a.to_str().unwrap(),
     ]);
 
     // MKV with an SRT subtitle stream (regression sample: default stream
@@ -292,10 +312,22 @@ fn setup() -> Ctx {
     let srt = ctx.path("subs.srt");
     std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,500\nhello\n").unwrap();
     run(&[
-        "-i", v.to_str().unwrap(),
-        "-i", srt.to_str().unwrap(),
-        "-map", "0:v", "-map", "0:a", "-map", "1",
-        "-c:v", "copy", "-c:a", "copy", "-c:s", "srt",
+        "-i",
+        v.to_str().unwrap(),
+        "-i",
+        srt.to_str().unwrap(),
+        "-map",
+        "0:v",
+        "-map",
+        "0:a",
+        "-map",
+        "1",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-c:s",
+        "srt",
         ctx.path("video_subs.mkv").to_str().unwrap(),
     ]);
 
@@ -323,7 +355,10 @@ fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, 
             .recv_timeout(std::time::Duration::from_secs(120))
             .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
                     JobOutcome::Cancelled => Err(Error::Cancelled),
@@ -342,7 +377,7 @@ fn video_editor_trim_and_mute_end_to_end() {
         ("trim", range("0.2", "0.7")),
         ("mute", OptionValue::Bool(true)),
     ]);
-    let out = run_tool(&ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
+    let out = run_tool(ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
     let duration = ffmpeg::probe_duration(&ctx.bin.ffprobe, &out).unwrap();
     assert!(
         (duration - 0.5).abs() < 0.2,
@@ -357,7 +392,7 @@ fn video_editor_trim_and_mute_end_to_end() {
 fn video_editor_aspect_bars_end_to_end() {
     let ctx = shared();
     let options = opts(&[("aspect", aspect("9:16", AspectMode::Bars))]);
-    let out = run_tool(&ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
+    let out = run_tool(ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
     let (w, h) = ctx.probe_dims(&out);
     let ratio = w as f64 / h as f64;
     assert!(
@@ -370,7 +405,7 @@ fn video_editor_aspect_bars_end_to_end() {
 fn video_editor_aspect_crop_square_end_to_end() {
     let ctx = shared();
     let options = opts(&[("aspect", aspect("1:1", AspectMode::Crop))]);
-    let out = run_tool(&ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
+    let out = run_tool(ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
     let (w, h) = ctx.probe_dims(&out);
     assert_eq!(w, h, "expected square output, got {w}x{h}");
 }
@@ -379,12 +414,15 @@ fn video_editor_aspect_crop_square_end_to_end() {
 fn video_editor_aspect_blur_end_to_end() {
     let ctx = shared();
     let options = opts(&[("aspect", aspect("1:1", AspectMode::Blur))]);
-    let out = run_tool(&ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
+    let out = run_tool(ctx, "video-editor", &ctx.path("video.mp4"), options).expect("edit");
     let (w, h) = ctx.probe_dims(&out);
     assert_eq!(w, h, "expected square output, got {w}x{h}");
     // Regression: blurred-aspect mode must keep the audio track.
     let codecs = ctx.probe_codecs(&out);
-    assert!(codecs.contains("aac"), "blur mode dropped the audio: {codecs}");
+    assert!(
+        codecs.contains("aac"),
+        "blur mode dropped the audio: {codecs}"
+    );
     assert!(codecs.contains("h264"), "video missing: {codecs}");
 }
 
@@ -393,8 +431,13 @@ fn video_editor_drops_subtitle_streams_end_to_end() {
     // An MKV with SRT subtitles must not fail the MP4 muxer: default
     // stream selection would pull the subrip stream into the output.
     let ctx = shared();
-    let out = run_tool(&ctx, "video-editor", &ctx.path("video_subs.mkv"), Options::new())
-        .expect("edit");
+    let out = run_tool(
+        ctx,
+        "video-editor",
+        &ctx.path("video_subs.mkv"),
+        Options::new(),
+    )
+    .expect("edit");
     let codecs = ctx.probe_codecs(&out);
     assert!(codecs.contains("h264"), "video missing: {codecs}");
     assert!(codecs.contains("aac"), "audio missing: {codecs}");
@@ -408,7 +451,7 @@ fn video_editor_drops_subtitle_streams_end_to_end() {
 fn audio_cropper_segment_end_to_end() {
     let ctx = shared();
     let options = opts(&[("segment", range("0.2", "0.8"))]);
-    let out = run_tool(&ctx, "audio-cropper", &ctx.path("audio.wav"), options).expect("crop");
+    let out = run_tool(ctx, "audio-cropper", &ctx.path("audio.wav"), options).expect("crop");
     let duration = ffmpeg::probe_duration(&ctx.bin.ffprobe, &out).unwrap();
     assert!(
         (duration - 0.6).abs() < 0.15,
@@ -424,7 +467,7 @@ fn audio_cropper_fades_end_to_end() {
         ("fade_in", OptionValue::Bool(true)),
         ("fade_out", OptionValue::Bool(true)),
     ]);
-    let out = run_tool(&ctx, "audio-cropper", &ctx.path("audio.wav"), options).expect("crop");
+    let out = run_tool(ctx, "audio-cropper", &ctx.path("audio.wav"), options).expect("crop");
     let duration = ffmpeg::probe_duration(&ctx.bin.ffprobe, &out).unwrap();
     assert!(
         (duration - 0.6).abs() < 0.15,
@@ -436,7 +479,7 @@ fn audio_cropper_fades_end_to_end() {
 fn image_resizer_scale_percent() {
     let ctx = shared();
     let options = opts(&[("scale", OptionValue::Number(50.0))]);
-    let out = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
+    let out = run_tool(ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
     let img = image::open(&out).unwrap();
     assert_eq!((img.width(), img.height()), (32, 16));
 }
@@ -445,7 +488,7 @@ fn image_resizer_scale_percent() {
 fn image_resizer_exact_width_keeps_aspect() {
     let ctx = shared();
     let options = opts(&[("width", OptionValue::Text("32".into()))]);
-    let out = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
+    let out = run_tool(ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
     let img = image::open(&out).unwrap();
     assert_eq!((img.width(), img.height()), (32, 16));
 }
@@ -454,7 +497,7 @@ fn image_resizer_exact_width_keeps_aspect() {
 fn image_resizer_aspect_crop_square() {
     let ctx = shared();
     let options = opts(&[("aspect", aspect("1:1", AspectMode::Crop))]);
-    let out = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
+    let out = run_tool(ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
     let img = image::open(&out).unwrap().to_rgba8();
     assert_eq!((img.width(), img.height()), (32, 32));
 }
@@ -464,20 +507,24 @@ fn image_resizer_aspect_bars_are_white() {
     let ctx = shared();
     // 64x32 (2:1) → 16:9 bars: canvas 64x36, image centered, white bars.
     let options = opts(&[("aspect", aspect("16:9", AspectMode::Bars))]);
-    let out = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
+    let out = run_tool(ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
     let img = image::open(&out).unwrap().to_rgba8();
     assert_eq!((img.width(), img.height()), (64, 36));
     let corner = img.get_pixel(0, 0);
     assert_eq!(corner.0, [255, 255, 255, 255], "bar should be white");
     let middle = img.get_pixel(32, 18);
-    assert_ne!(middle.0, [255, 255, 255, 255], "center should be image content");
+    assert_ne!(
+        middle.0,
+        [255, 255, 255, 255],
+        "center should be image content"
+    );
 }
 
 #[test]
 fn image_resizer_aspect_blur_end_to_end() {
     let ctx = shared();
     let options = opts(&[("aspect", aspect("1:1", AspectMode::Blur))]);
-    let out = run_tool(&ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
+    let out = run_tool(ctx, "image-resizer", &ctx.path("wide.png"), options).expect("resize");
     let img = image::open(&out).unwrap();
     assert_eq!((img.width(), img.height()), (32, 32));
 }

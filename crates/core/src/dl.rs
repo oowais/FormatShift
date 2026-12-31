@@ -43,7 +43,8 @@ pub struct Component {
 // -- Pinned constants (mirror binaries/fetch_binaries.*; drift-tested) --
 
 #[cfg(windows)]
-const GYAN_URL: &str = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-2026-12-24-git-2e805fa820-full_build.7z";
+const GYAN_URL: &str =
+    "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-2026-12-24-git-2e805fa820-full_build.7z";
 #[cfg(windows)]
 const GYAN_SHA: &str = "1b191c8007a0e7613867774d8a245f74daca0fbf2e5450f7a7af464e06adcf08";
 #[cfg(target_os = "linux")]
@@ -53,11 +54,13 @@ const BTBN_SHA: &str = "ff049ec81f3e142ef51dd0f7d3ee7d5ea1a98be3661f25cf4980dc07
 #[cfg(target_os = "macos")]
 const EVERMEET_FFMPEG_URL: &str = "https://evermeet.cx/ffmpeg/ffmpeg-9.1.7z";
 #[cfg(target_os = "macos")]
-const EVERMEET_FFMPEG_SHA: &str = "444c55d14be960e76a14c469228ba703fd9007b5e4cd1c90e03e8e88e0802877";
+const EVERMEET_FFMPEG_SHA: &str =
+    "444c55d14be960e76a14c469228ba703fd9007b5e4cd1c90e03e8e88e0802877";
 #[cfg(target_os = "macos")]
 const EVERMEET_FFPROBE_URL: &str = "https://evermeet.cx/ffmpeg/ffprobe-9.1.7z";
 #[cfg(target_os = "macos")]
-const EVERMEET_FFPROBE_SHA: &str = "ae9529fb2b21438548b7011bee2c1e3bb90c500d688d5d20f0a38407249cac86";
+const EVERMEET_FFPROBE_SHA: &str =
+    "ae9529fb2b21438548b7011bee2c1e3bb90c500d688d5d20f0a38407249cac86";
 #[cfg(windows)]
 const ESRGAN_WIN_URL: &str = "https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan/releases/download/v0.2.0/realesrgan-ncnn-vulkan-v0.2.0-windows.zip";
 #[cfg(target_os = "linux")]
@@ -325,7 +328,14 @@ pub fn download_file(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok());
     let mut reader = response.into_body().into_reader();
-    download_from_reader(&mut reader, total, dest, expected_sha256, cancel, on_progress)
+    download_from_reader(
+        &mut reader,
+        total,
+        dest,
+        expected_sha256,
+        cancel,
+        on_progress,
+    )
 }
 
 fn basename(name: &str) -> &str {
@@ -536,8 +546,15 @@ mod tests {
         let sha = sha_of(data);
         let cancel = AtomicBool::new(false);
         let mut cursor = Cursor::new(data.to_vec());
-        download_from_reader(&mut cursor, Some(data.len() as u64), &dest, &sha, &cancel, &|_, _| {})
-            .expect("download ok");
+        download_from_reader(
+            &mut cursor,
+            Some(data.len() as u64),
+            &dest,
+            &sha,
+            &cancel,
+            &|_, _| {},
+        )
+        .expect("download ok");
         assert_eq!(std::fs::read(&dest).unwrap(), data);
         assert!(!part_path(&dest).exists());
     }
@@ -586,7 +603,9 @@ mod tests {
         )
         .expect("extract 7z");
         assert_eq!(
-            std::fs::read_to_string(&dest).unwrap().replace("\r\n", "\n"),
+            std::fs::read_to_string(&dest)
+                .unwrap()
+                .replace("\r\n", "\n"),
             "fake ffmpeg binary fixture v1\n"
         );
     }
@@ -605,7 +624,9 @@ mod tests {
         )
         .expect("extract tar.xz");
         assert_eq!(
-            std::fs::read_to_string(&dest).unwrap().replace("\r\n", "\n"),
+            std::fs::read_to_string(&dest)
+                .unwrap()
+                .replace("\r\n", "\n"),
             "fake ffprobe binary fixture v1\n"
         );
     }
@@ -624,7 +645,9 @@ mod tests {
         )
         .expect("extract zip");
         assert_eq!(
-            std::fs::read_to_string(&dest).unwrap().replace("\r\n", "\n"),
+            std::fs::read_to_string(&dest)
+                .unwrap()
+                .replace("\r\n", "\n"),
             "fake ffmpeg binary fixture v1\n"
         );
     }
@@ -674,15 +697,13 @@ mod tests {
     /// hashes appear verbatim).
     #[test]
     fn pin_hashes_match_fetch_scripts() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
         let mut script_text = String::new();
-        for script in [
-            "binaries/fetch_binaries.sh",
-            "binaries/fetch_binaries.ps1",
-        ] {
-            script_text.push_str(
-                &std::fs::read_to_string(root.join(script)).expect("read fetch script"),
-            );
+        for script in ["binaries/fetch_binaries.sh", "binaries/fetch_binaries.ps1"] {
+            script_text
+                .push_str(&std::fs::read_to_string(root.join(script)).expect("read fetch script"));
         }
         for file in FFMPEG_FILES.iter().chain(UPSCALER_FILES.iter()) {
             assert!(

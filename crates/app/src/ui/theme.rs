@@ -234,7 +234,11 @@ mod tests {
             (t.text_muted, t.sidebar, "muted/sidebar"),
             (t.on_primary, t.primary, "on-primary/primary"),
             (t.on_primary, t.primary_hover, "on-primary/primary-hover"),
-            (t.selection_text, t.selection_soft, "selection-text/selection-soft"),
+            (
+                t.selection_text,
+                t.selection_soft,
+                "selection-text/selection-soft",
+            ),
             (t.error, t.surface, "error/surface"),
             (t.ok, t.surface, "ok/surface"),
         ] {

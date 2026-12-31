@@ -49,8 +49,12 @@ fn run() -> Result<(), String> {
                 0.0
             };
             let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
-            let (r, g, b) = (mix(top.0, bottom.0), mix(top.1, bottom.1), mix(top.2, bottom.2));
-            for p in px.chunks_exact_mut(4) {
+            let (r, g, b) = (
+                mix(top.0, bottom.0),
+                mix(top.1, bottom.1),
+                mix(top.2, bottom.2),
+            );
+            for p in px.as_chunks_mut::<4>().0 {
                 p[0] = r;
                 p[1] = g;
                 p[2] = b;
@@ -86,7 +90,7 @@ fn run() -> Result<(), String> {
 }
 
 fn demultiply(mut data: Vec<u8>) -> Vec<u8> {
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a == 0 {
             px[0] = 0;

@@ -13,11 +13,11 @@
 //! and long lists scroll. Selecting a from→to pair selects the matching
 //! tool, which opens the inspector.
 
-use crate::AppView;
 use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
+use crate::AppView;
 use formatshift_core::types::{Category, Tool};
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::label::Label;
@@ -85,12 +85,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(heading),
-                    )
+                    .child(div().text_xl().font_weight(FontWeight::BOLD).child(heading))
                     .child(self.render_search_box(cx)),
             )
             .child(self.render_convert_picker(cx))

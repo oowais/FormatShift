@@ -41,7 +41,14 @@ macro_rules! skip_unless_upscaler {
 /// skip (CI runners are GPU-less) rather than a failure. Real errors panic.
 macro_rules! run_upscale_or_skip {
     ($input:expr, $output:expr, $scale:expr) => {
-        match upscale::upscale($input, $output, $scale, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None) {
+        match upscale::upscale(
+            $input,
+            $output,
+            $scale,
+            upscale::DEFAULT_MODEL,
+            &AtomicBool::new(false),
+            None,
+        ) {
             Ok(_) => {}
             Err(Error::Unsupported(msg)) => {
                 eprintln!("SKIP: upscaler cannot run in this environment: {msg}");
@@ -180,8 +187,15 @@ fn invalid_scale_is_rejected() {
     let input = dir.join("in.png");
     let output = dir.join("out.png");
     make_test_image(&input, 8, 8);
-    let err = upscale::upscale(&input, &output, 3, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None)
-        .expect_err("scale 3 must be rejected");
+    let err = upscale::upscale(
+        &input,
+        &output,
+        3,
+        upscale::DEFAULT_MODEL,
+        &AtomicBool::new(false),
+        None,
+    )
+    .expect_err("scale 3 must be rejected");
     assert!(
         err.to_string().contains("2x or 4x"),
         "unexpected error: {err}"
@@ -200,8 +214,15 @@ fn missing_binary_is_a_readable_error() {
     let input = dir.join("in.png");
     let output = dir.join("out.png");
     make_test_image(&input, 8, 8);
-    let err = upscale::upscale(&input, &output, 2, upscale::DEFAULT_MODEL, &AtomicBool::new(false), None)
-        .expect_err("missing binary must error");
+    let err = upscale::upscale(
+        &input,
+        &output,
+        2,
+        upscale::DEFAULT_MODEL,
+        &AtomicBool::new(false),
+        None,
+    )
+    .expect_err("missing binary must error");
     assert!(
         err.to_string().contains("not found"),
         "unexpected error: {err}"
@@ -212,7 +233,12 @@ fn missing_binary_is_a_readable_error() {
 // End-to-end through the engine (image resizer with AI upscale)
 // ---------------------------------------------------------------------------
 
-fn run_tool(tool_id: &str, input: &Path, options: Options, out_dir: &Path) -> Result<PathBuf, Error> {
+fn run_tool(
+    tool_id: &str,
+    input: &Path,
+    options: Options,
+    out_dir: &Path,
+) -> Result<PathBuf, Error> {
     let (engine, events) = Engine::new(1);
     let job_id = engine.submit(tool_id, input, options, Some(out_dir))?;
     let result = wait_for_job(&events, job_id);
@@ -226,7 +252,10 @@ fn wait_for_job(events: &Receiver<EngineEvent>, job_id: u64) -> Result<PathBuf, 
             .recv_timeout(std::time::Duration::from_secs(180))
             .map_err(|e| Error::msg(format!("timed out waiting for job {job_id}: {e}")))?
         {
-            EngineEvent::Finished { job_id: id, outcome } if id == job_id => {
+            EngineEvent::Finished {
+                job_id: id,
+                outcome,
+            } if id == job_id => {
                 return match outcome {
                     JobOutcome::Done(path) => Ok(path),
                     JobOutcome::Cancelled => Err(Error::Cancelled),
@@ -247,12 +276,9 @@ fn image_resizer_with_ai_upscale_end_to_end() {
     let out_dir = dir.join("out");
     std::fs::create_dir_all(&out_dir).unwrap();
 
-    let options: Options = [(
-        "upscale".to_string(),
-        OptionValue::Choice("2x".to_string()),
-    )]
-    .into_iter()
-    .collect();
+    let options: Options = [("upscale".to_string(), OptionValue::Choice("2x".to_string()))]
+        .into_iter()
+        .collect();
 
     let out = run_tool("image-resizer", &input, options, &out_dir);
     let out = match out {

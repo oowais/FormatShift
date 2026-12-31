@@ -1,9 +1,7 @@
 //! Registry integrity tests: the registry is the heart of the app, so its
 //! invariants are enforced here.
 
-use formatshift_core::registry::{
-    count_by_category, find_tool, tools, tools_by_category,
-};
+use formatshift_core::registry::{count_by_category, find_tool, tools, tools_by_category};
 use formatshift_core::types::{Category, OptionSpec, ToolKind};
 use std::collections::HashSet;
 
@@ -128,10 +126,7 @@ fn segmented_defaults_are_valid() {
                 assert!(!modes.is_empty(), "{}: aspect modes empty", tool.id);
             }
             if let OptionSpec::Slider {
-                min,
-                max,
-                default,
-                ..
+                min, max, default, ..
             } = spec
             {
                 assert!(min < max, "{}: slider min >= max", tool.id);

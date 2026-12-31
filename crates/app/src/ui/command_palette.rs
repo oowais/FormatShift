@@ -8,11 +8,11 @@
 //! Enter confirms (SelectTool), Escape clears the query first and
 //! dismisses on the second press (Kit's Cancel handling + `on_cancel`).
 
-use crate::AppView;
 use crate::ui::theme;
+use crate::AppView;
 use formatshift_core::registry::tools_by_category;
 use formatshift_core::types::Category;
-use gpui::{Context, IntoElement, div, prelude::*, px};
+use gpui::{div, prelude::*, px, Context, IntoElement};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem};
 use gpui_kit::component::{Icon, IndexPath};
 
@@ -57,9 +57,11 @@ impl AppView {
                         // "x to same" would be noise in search.
                         if tool.output_format != "same" {
                             keywords.push(tool.output_format.to_string());
-                            keywords.extend(tool.input_formats.iter().map(|format| {
-                                format!("{format} to {}", tool.output_format)
-                            }));
+                            keywords.extend(
+                                tool.input_formats
+                                    .iter()
+                                    .map(|format| format!("{format} to {}", tool.output_format)),
+                            );
                         }
                         PaletteEntry {
                             tool_id: tool.id,
@@ -94,14 +96,14 @@ impl AppView {
             });
 
         for (label, entries) in self.palette_groups() {
-            let group = CommandGroup::new().label(label).items(entries.into_iter().map(
-                |entry| {
+            let group = CommandGroup::new()
+                .label(label)
+                .items(entries.into_iter().map(|entry| {
                     CommandItem::new()
                         .label(entry.label)
                         .icon(Icon::default().path(entry.icon))
                         .keywords(entry.keywords)
-                },
-            ));
+                }));
             command = command.group(group);
         }
 

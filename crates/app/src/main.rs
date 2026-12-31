@@ -19,11 +19,11 @@ mod ui;
 
 use formatshift_appmodel::{AppModel, ThemePref};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, prelude::*, px, size,
+    prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, Render, TitlebarOptions,
+    Window, WindowBounds, WindowOptions,
 };
-use gpui_kit::component::command::CommandState;
 use gpui_kit::component::combobox::{ComboboxEvent, ComboboxState};
+use gpui_kit::component::command::CommandState;
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::component::searchable_list::SearchableVec;
 

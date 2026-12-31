@@ -16,7 +16,11 @@ const NO_OPTIONS: &[OptionSpec] = &[];
 const VIDEO_QUALITY: &[OptionSpec] = &[OptionSpec::Segmented {
     id: "quality",
     label: "Quality",
-    choices: &[("high", "High"), ("balanced", "Balanced"), ("small", "Small file")],
+    choices: &[
+        ("high", "High"),
+        ("balanced", "Balanced"),
+        ("small", "Small file"),
+    ],
     default: "balanced",
     hint: None,
 }];
@@ -26,7 +30,12 @@ const GIF_OPTIONS: &[OptionSpec] = &[
     OptionSpec::Segmented {
         id: "width",
         label: "Width",
-        choices: &[("320", "320"), ("480", "480"), ("720", "720"), ("same", "Same")],
+        choices: &[
+            ("320", "320"),
+            ("480", "480"),
+            ("720", "720"),
+            ("same", "Same"),
+        ],
         default: "480",
         hint: None,
     },
@@ -47,7 +56,11 @@ const GIF_OPTIONS: &[OptionSpec] = &[
 const AUDIO_QUALITY: &[OptionSpec] = &[OptionSpec::Segmented {
     id: "quality",
     label: "Quality",
-    choices: &[("best", "Best"), ("balanced", "Balanced"), ("small", "Small file")],
+    choices: &[
+        ("best", "Best"),
+        ("balanced", "Balanced"),
+        ("small", "Small file"),
+    ],
     default: "balanced",
     hint: None,
 }];

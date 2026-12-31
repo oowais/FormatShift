@@ -14,9 +14,7 @@
 use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
 use formatshift_core::error::{Error, Result};
 use formatshift_core::registry::{count_by_category, find_tool, tools, tools_by_category};
-use formatshift_core::types::{
-    option_default, Category, JobStatus, OptionValue, Options, Tool,
-};
+use formatshift_core::types::{option_default, Category, JobStatus, OptionValue, Options, Tool};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -356,16 +354,17 @@ impl AppModel {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(0f32));
         let result: Arc<Mutex<Option<Result<()>>>> = Arc::new(Mutex::new(None));
-        let (cancel2, progress2, result2) =
-            (Arc::clone(&cancel), Arc::clone(&progress), Arc::clone(&result));
+        let (cancel2, progress2, result2) = (
+            Arc::clone(&cancel),
+            Arc::clone(&progress),
+            Arc::clone(&result),
+        );
         let thread = std::thread::spawn(move || {
             let on_progress = |p: f32| {
                 *lock_recover(&progress2) = p;
             };
             let res = match kind {
-                RuntimeKind::Ffmpeg => {
-                    formatshift_core::dl::install_ffmpeg(&cancel2, &on_progress)
-                }
+                RuntimeKind::Ffmpeg => formatshift_core::dl::install_ffmpeg(&cancel2, &on_progress),
                 RuntimeKind::Upscaler => {
                     formatshift_core::dl::install_upscaler(&cancel2, &on_progress)
                 }
@@ -622,7 +621,11 @@ fn parse_ui_prefs(text: &str) -> Option<UiPrefs> {
         }
         seen_any = true;
     }
-    if seen_any { Some(prefs) } else { None }
+    if seen_any {
+        Some(prefs)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -671,7 +674,11 @@ mod tests {
             Some(&OptionValue::Choice("480".to_string()))
         );
 
-        model.set_option("mp4-to-gif", "width", OptionValue::Choice("720".to_string()));
+        model.set_option(
+            "mp4-to-gif",
+            "width",
+            OptionValue::Choice("720".to_string()),
+        );
         let options = model.options_for(tool);
         assert_eq!(
             options.get("width"),
@@ -757,10 +764,8 @@ mod tests {
 
     #[test]
     fn ui_prefs_garbage_file_is_defaults() {
-        let dir = std::env::temp_dir().join(format!(
-            "formatshift-prefs-garbage-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-prefs-garbage-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ui-prefs.toml");
         std::fs::write(&path, "!!!\n???\n").unwrap();
@@ -784,8 +789,9 @@ mod tests {
         // belong to at least one converter-category tool.
         for input in &inputs {
             assert!(
-                tools().iter().any(|t| is_converter(t.category)
-                    && t.input_formats.contains(input)),
+                tools()
+                    .iter()
+                    .any(|t| is_converter(t.category) && t.input_formats.contains(input)),
                 "input {input} has no converter"
             );
         }
@@ -835,7 +841,7 @@ mod tests {
         let (engine, _events) = Engine::new(1);
 
         // No selection yet.
-        assert!(model.submit(&engine, &[a.clone()]).is_err());
+        assert!(model.submit(&engine, std::slice::from_ref(&a)).is_err());
 
         // Multi-input on a single-input tool: core rejection surfaces.
         model.select_tool(Some("mp4-to-gif"));
@@ -845,7 +851,9 @@ mod tests {
         // Single input on a valid tool submits and records a queued job.
         model.select_tool(Some("jpg-to-pdf"));
         model.set_output_dir(Some(dir.clone()));
-        let id = model.submit(&engine, &[a.clone()]).expect("submit");
+        let id = model
+            .submit(&engine, std::slice::from_ref(&a))
+            .expect("submit");
         let job = model.job(id).unwrap();
         assert_eq!(job.status, JobStatus::Queued);
 
@@ -865,7 +873,7 @@ mod tests {
         let job = model.job(id).unwrap();
         assert_eq!(job.status, JobStatus::Failed);
         assert!(
-            job.error.as_deref().map_or(false, |e| e.contains("boom")),
+            job.error.as_deref().is_some_and(|e| e.contains("boom")),
             "unexpected error: {:?}",
             job.error
         );

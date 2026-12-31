@@ -2,12 +2,12 @@
 //! forwards user intent into it — the model (crates/appmodel) is the
 //! swappable-UI seam, so replacing GPUI means replacing this directory.
 
-pub mod theme;
 pub(crate) mod assets;
 mod command_palette;
 mod detail_panel;
 mod runtime_dialog;
 mod shell;
 mod sidebar;
+pub mod theme;
 mod tool_grid;
 mod tooltip;

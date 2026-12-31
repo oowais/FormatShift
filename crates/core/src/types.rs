@@ -193,9 +193,15 @@ pub enum OptionValue {
     Number(f64),
     Bool(bool),
     /// From / To for [`OptionSpec::TextRange`]; empty string = unset.
-    Range { from: String, to: String },
+    Range {
+        from: String,
+        to: String,
+    },
     /// Ratio + mode for [`OptionSpec::AspectRatio`].
-    Aspect { ratio: String, mode: AspectMode },
+    Aspect {
+        ratio: String,
+        mode: AspectMode,
+    },
 }
 
 /// All option values for a job, keyed by option id.

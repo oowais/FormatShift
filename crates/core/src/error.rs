@@ -16,10 +16,7 @@ pub enum Error {
     FfmpegNotFound,
 
     #[error("media runtime required for '{tool}': {reason}")]
-    RuntimeRequired {
-        tool: &'static str,
-        reason: String,
-    },
+    RuntimeRequired { tool: &'static str, reason: String },
 
     #[error("download failed: {0}")]
     Download(String),

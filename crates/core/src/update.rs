@@ -19,6 +19,15 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 /// The sparkle XML namespace used by Sparkle and WinSparkle appcasts.
 pub const SPARKLE_NS: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 
+/// Production appcast feed (issue #33: shared with the app model so the
+/// live-feed test guards the same URL production uses). Served from the
+/// fixed rolling `appcast` release that the Windows release workflow
+/// overwrites on every tag — NOT from `releases/latest`, which 404s
+/// whenever another workflow (AppImage) publishes a newer release
+/// before the Windows one has uploaded its appcast.xml.
+pub const APPCAST_URL: &str =
+    "https://github.com/oowais/FormatShift/releases/download/appcast/appcast.xml";
+
 /// Maximum accepted appcast size (4 MiB); larger responses are rejected.
 const MAX_FEED_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -554,12 +563,18 @@ mod tests {
     #[test]
     #[ignore]
     fn live_feed_fetch_parses() {
-        let xml = fetch_appcast(
-            "https://github.com/oowais/FormatShift/releases/latest/download/appcast.xml",
-        )
-        .unwrap();
+        let xml = fetch_appcast(APPCAST_URL).unwrap();
         let items = parse_appcast(&xml).unwrap();
         assert!(!items.is_empty());
+        // Issue #33: guard the production rollout path — the enclosure
+        // must be served from this project's release download host.
+        assert!(
+            items[0]
+                .download_url
+                .starts_with("https://github.com/oowais/FormatShift/releases/download/"),
+            "unexpected enclosure URL: {}",
+            items[0].download_url
+        );
         println!("live feed offers version {}", items[0].version);
     }
 

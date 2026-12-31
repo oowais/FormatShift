@@ -645,7 +645,7 @@ impl AppView {
                     );
 
                 // Recent jobs across tools, newest first (max 3 shown).
-                let jobs = self.model.jobs();
+                let jobs = self.model.recent_jobs(3);
                 let mut jobs_section = div();
                 if !jobs.is_empty() {
                     let mut list = div()
@@ -656,7 +656,7 @@ impl AppView {
                         .py_3()
                         .border_t_1()
                         .border_color(t.border);
-                    for job in jobs.iter().rev().take(3) {
+                    for job in jobs {
                         list = list.child(job_row(job, t, cx));
                     }
                     jobs_section = list;

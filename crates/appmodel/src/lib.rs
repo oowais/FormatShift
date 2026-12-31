@@ -346,6 +346,13 @@ impl AppModel {
         self.jobs.values().rev().collect()
     }
 
+    /// Newest-first job views, capped at `n` — the inspector's
+    /// "Recent jobs" list (issue #27: the UI used to re-reverse the
+    /// newest-first `jobs()` and show the oldest three).
+    pub fn recent_jobs(&self, n: usize) -> Vec<&JobView> {
+        self.jobs.values().rev().take(n).collect()
+    }
+
     /// One job by id.
     pub fn job(&self, id: u64) -> Option<&JobView> {
         self.jobs.get(&id)
@@ -724,6 +731,27 @@ fn parse_ui_prefs(text: &str) -> Option<UiPrefs> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_jobs_returns_newest_first_capped() {
+        let mut model = AppModel::new();
+        for id in 1..=4 {
+            model.jobs.insert(
+                id,
+                JobView {
+                    id,
+                    tool_id: "mp4-to-gif".to_string(),
+                    status: JobStatus::Done,
+                    progress: 1.0,
+                    output: None,
+                    error: None,
+                },
+            );
+        }
+        let recent: Vec<u64> = model.recent_jobs(3).iter().map(|j| j.id).collect();
+        assert_eq!(recent, vec![4, 3, 2], "newest three, newest first");
+        assert_eq!(model.recent_jobs(10).len(), 4, "cap above len returns all");
+    }
 
     #[test]
     fn required_runtimes_match_tool_caps_and_upscale_option() {

@@ -320,6 +320,14 @@ pub fn download_file(
     cancel: &AtomicBool,
     on_progress: &dyn Fn(u64, Option<u64>),
 ) -> Result<()> {
+    // Issue #32: enforce the documented HTTPS-only contract before any
+    // network activity, matching the updater's fail-closed behavior.
+    if !url
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+    {
+        return Err(Error::Download(format!("{url}: refusing non-HTTPS URL")));
+    }
     ensure_crypto_provider();
     let response = ureq::get(url)
         .header("User-Agent", "FormatShift-runtime-download")
@@ -522,6 +530,26 @@ pub fn install_upscaler(cancel: &AtomicBool, on_progress: &dyn Fn(f32)) -> Resul
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn download_file_rejects_non_https() {
+        let dir = temp_dir("https");
+        let dest = dir.join("should-not-exist.bin");
+        let cancel = AtomicBool::new(false);
+        for url in [
+            "http://example.com/runtime.zip",
+            "ftp://example.com/runtime.zip",
+            "example.com/runtime.zip",
+        ] {
+            let err = download_file(url, "abc123", &dest, &cancel, &|_, _| {}).unwrap_err();
+            assert!(
+                err.to_string().contains("non-HTTPS"),
+                "unexpected error for {url}: {err}"
+            );
+        }
+        assert!(!dest.exists(), "no request and no file for plain HTTP");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

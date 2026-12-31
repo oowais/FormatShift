@@ -233,9 +233,12 @@ const VIDEO_INPUTS: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "3gp", "gif",
 ];
 const AUDIO_INPUTS: &[&str] = &["mp3", "wav", "flac", "m4a", "ogg", "opus", "wma"];
-const IMAGE_INPUTS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "bmp", "tiff", "avif", "heic", "heif",
-];
+/// Image Resizer inputs: formats with both a decoder and an encoder.
+/// Its output is "same", so decode-only formats (HEIC/AVIF decode via
+/// FFmpeg but have no encoder — issue #24) would accept jobs that can
+/// never finish; converting those stays available via the *-to-jpg/png
+/// tools.
+const RESIZER_INPUTS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tiff"];
 const CLEANER_INPUTS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "mp4", "mov",
 ];
@@ -805,7 +808,7 @@ pub static TOOLS: &[Tool] = &[
         title: "Image resizer",
         description: "Scale, reframe and upscale images",
         category: Category::Editors,
-        input_formats: IMAGE_INPUTS,
+        input_formats: RESIZER_INPUTS,
         output_format: "same",
         options: IMAGE_RESIZER_OPTIONS,
         kind: ToolKind::Editor,

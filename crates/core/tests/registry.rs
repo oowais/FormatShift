@@ -11,6 +11,28 @@ fn exactly_53_tools() {
 }
 
 #[test]
+fn resizer_rejects_decode_only_formats() {
+    // Issue #24: the resizer's output is "same", so it must only accept
+    // formats it can encode — HEIC/AVIF decode (via FFmpeg) but have no
+    // encoder, and accepting them promised outputs that could never be
+    // written. Converting those remains available via heic-to-jpg/png
+    // and avif-to-jpg.
+    let resizer = find_tool("image-resizer").unwrap();
+    for format in resizer.input_formats {
+        assert!(
+            !matches!(*format, "heic" | "heif" | "avif"),
+            "decode-only format {format} accepted by same-output resizer"
+        );
+    }
+    for expected in ["png", "jpg", "jpeg", "webp", "bmp", "tiff"] {
+        assert!(
+            resizer.input_formats.contains(&expected),
+            "resizer lost encodable format {expected}"
+        );
+    }
+}
+
+#[test]
 fn unique_ids() {
     let mut seen = HashSet::new();
     for tool in tools() {

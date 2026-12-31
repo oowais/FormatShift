@@ -474,14 +474,11 @@ pub fn required_caps(tool: &Tool) -> Vec<Capability> {
         "avif-to-jpg" => vec![Demuxer("mov"), Decoder("av1")],
         "jpg-to-webp" | "png-to-webp" => vec![Encoder("libwebp")],
         "image-resizer" => vec![
-            // Decodes HEIC/AVIF inputs through FFmpeg (mov demuxer +
-            // hevc/av1 decoders) and encodes WebP outputs through libwebp
-            // (encode_image_by_ext routes every WebP output there). The
-            // AI-upscale option uses the realesrgan binary, which is
-            // resolved separately (tools/upscale.rs).
-            Demuxer("mov"),
-            Decoder("hevc"),
-            Decoder("av1"),
+            // Issue #24: HEIC/AVIF inputs were removed (no encoders for
+            // its "same" output), so the mov/hevc/av1 decode caps are
+            // gone too. WebP outputs still encode through FFmpeg's
+            // libwebp (encode_webp). The AI-upscale option uses the
+            // realesrgan binary, resolved separately (tools/upscale.rs).
             Encoder("libwebp"),
         ],
         _ => Vec::new(),

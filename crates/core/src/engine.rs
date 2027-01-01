@@ -571,14 +571,16 @@ fn reserve_output(allocated: &mut HashSet<PathBuf>, job: &mut Job) {
         .and_then(|s| s.to_str())
         .unwrap_or("output")
         .to_string();
-    let ext = job
-        .output
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("out")
-        .to_string();
+    // Issue #34: extensionless outputs (video-to-frames folder jobs)
+    // are directories — keep the `-N` candidate extensionless too
+    // instead of inventing an ".out" suffix.
+    let ext = job.output.extension().and_then(|s| s.to_str());
     for i in 1..1000u32 {
-        let candidate = dir.join(format!("{stem}-{i}.{ext}"));
+        let name = match ext {
+            Some(ext) => format!("{stem}-{i}.{ext}"),
+            None => format!("{stem}-{i}"),
+        };
+        let candidate = dir.join(name);
         if !allocated.contains(&candidate) && !candidate.exists() {
             job.output = candidate.clone();
             allocated.insert(candidate);
@@ -688,6 +690,41 @@ mod tests {
         let mut c = build_job("mp4-to-gif", &input, Options::new(), Some(&dir)).unwrap();
         reserve_output(&mut allocated, &mut c);
         assert_eq!(c.output, a.output, "released name is reusable");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reserve_output_keeps_frames_dirs_extensionless() {
+        // Issue #34: frames folder outputs are extensionless directories;
+        // a collision must yield `<stem>_frames-1`, not `<stem>_frames-1.out`.
+        let dir = std::env::temp_dir().join(format!(
+            "formatshift-test-frames-reserve-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"x").unwrap();
+
+        // video-to-frames defaults to folder output.
+        let mut a = build_job("video-to-frames", &input, Options::new(), Some(&dir)).unwrap();
+        let mut b = build_job("video-to-frames", &input, Options::new(), Some(&dir)).unwrap();
+        assert_eq!(a.output, dir.join("clip_frames"));
+        assert_eq!(a.output, b.output, "same candidate before reservation");
+
+        let mut allocated = HashSet::new();
+        reserve_output(&mut allocated, &mut a);
+        reserve_output(&mut allocated, &mut b);
+        assert_eq!(
+            b.output,
+            dir.join("clip_frames-1"),
+            "issue #34: extensionless naming preserved"
+        );
+        assert!(
+            b.output.extension().is_none(),
+            "directory job must not gain a file-like suffix"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

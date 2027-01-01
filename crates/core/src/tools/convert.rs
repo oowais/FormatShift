@@ -20,7 +20,6 @@ use crate::types::{Category, Job, Options, OptionsExt, Tool};
 use image::{ImageEncoder, RgbaImage};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
@@ -509,7 +508,7 @@ fn decode_via_ffmpeg(input: &Path) -> Result<RgbaImage> {
     let rt = crate::runtime::resolve_with_caps(label, required)?;
     let bin = &rt.bin;
     let tmp = temp_path("png");
-    let result = Command::new(&bin.ffmpeg)
+    let result = crate::ffmpeg::hidden_command(&bin.ffmpeg)
         .args(["-y", "-v", "error", "-i"])
         .arg(input)
         .arg(&tmp)
@@ -601,7 +600,7 @@ pub(crate) fn encode_webp(img: &RgbaImage, output: &Path, quality: f64) -> Resul
     let tmp = temp_path("png");
     encode_png(img, &tmp)?;
     let q = quality.clamp(0.0, 100.0).round().to_string();
-    let result = Command::new(&bin.ffmpeg)
+    let result = crate::ffmpeg::hidden_command(&bin.ffmpeg)
         .args(["-y", "-v", "error", "-i"])
         .arg(&tmp)
         .args(["-c:v", "libwebp", "-quality", &q])

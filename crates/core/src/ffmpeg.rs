@@ -16,6 +16,25 @@ use std::thread::JoinHandle;
 /// How many stderr lines are kept for error reporting.
 pub const STDERR_TAIL_LINES: usize = 20;
 
+/// CREATE_NO_WINDOW: a GUI-subsystem app spawning console children
+/// (ffmpeg, ffprobe, realsrgan) would otherwise flash a console window
+/// per invocation — the startup capability probe alone spawns six.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Build a Command for a helper binary that never shows a console
+/// window on Windows. Output capture is unaffected — callers pipe
+/// stdout/stderr either way.
+pub fn hidden_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone)]
 pub struct FfmpegBin {
     pub ffmpeg: PathBuf,
@@ -53,7 +72,7 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Probe a media file's duration in seconds via ffprobe.
 pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64> {
-    let output = Command::new(ffprobe)
+    let output = hidden_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -80,7 +99,7 @@ pub fn probe_duration(ffprobe: &Path, input: &Path) -> Result<f64> {
 /// Probe stream codecs, dimensions and duration in one ffprobe pass.
 pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
     let duration = probe_duration(ffprobe, input).unwrap_or(0.0);
-    let output = Command::new(ffprobe)
+    let output = hidden_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -172,7 +191,7 @@ pub fn spawn_monitored(
     ];
     full_args.extend(args.iter().cloned());
 
-    let mut child = Command::new(ffmpeg)
+    let mut child = hidden_command(ffmpeg)
         .args(&full_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

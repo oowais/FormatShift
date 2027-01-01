@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -112,7 +112,7 @@ pub fn upscale(
     }
 
     let work_dir = binary.parent().map(Path::to_path_buf);
-    let mut command = Command::new(&binary);
+    let mut command = crate::ffmpeg::hidden_command(&binary);
     command
         .arg("-i")
         .arg(input)

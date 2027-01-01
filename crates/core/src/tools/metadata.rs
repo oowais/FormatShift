@@ -22,7 +22,6 @@ use crate::error::{Error, Result};
 use crate::ffmpeg::FfmpegBin;
 use std::io::BufReader;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One piece of metadata found in a file.
@@ -283,7 +282,7 @@ fn png_text_fields(data: &[u8]) -> Result<Vec<MetadataField>> {
 }
 
 fn inspect_container(input: &Path, bin: &FfmpegBin) -> Result<Vec<MetadataField>> {
-    let output = Command::new(&bin.ffprobe)
+    let output = crate::ffmpeg::hidden_command(&bin.ffprobe)
         .args([
             "-v",
             "error",

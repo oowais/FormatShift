@@ -24,7 +24,6 @@ use crate::ffmpeg::FfmpegBin;
 use crate::types::{Options, OptionsExt, Tool};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Environment variable naming a directory containing ffmpeg + ffprobe.
@@ -131,7 +130,7 @@ fn parse_list(output: &str) -> HashSet<String> {
 }
 
 fn list_output(ffmpeg: &Path, what: &str) -> Result<String> {
-    let output = Command::new(ffmpeg)
+    let output = crate::ffmpeg::hidden_command(ffmpeg)
         .args(["-hide_banner", what])
         .output()
         .map_err(Error::Io)?;
@@ -160,7 +159,7 @@ pub fn probe_caps(ffmpeg: &Path) -> Result<Caps> {
 }
 
 fn version_string(ffmpeg: &Path) -> String {
-    Command::new(ffmpeg)
+    crate::ffmpeg::hidden_command(ffmpeg)
         .arg("-version")
         .output()
         .ok()

@@ -21,7 +21,7 @@
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::FfmpegBin;
-use crate::types::Tool;
+use crate::types::{Options, OptionsExt, Tool};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -275,7 +275,7 @@ fn candidates() -> Vec<(RuntimeSource, FfmpegBin)> {
 }
 
 fn resolve_impl(
-    tool_id: &'static str,
+    tool_id: &str,
     required: &[Capability],
     candidates: Vec<(RuntimeSource, FfmpegBin)>,
     caps_of: &dyn Fn(&Path) -> Result<Arc<Caps>>,
@@ -306,7 +306,7 @@ fn resolve_impl(
         format!("no usable FFmpeg ({})", problems.join("; "))
     };
     Err(Error::RuntimeRequired {
-        tool: tool_id,
+        tool: tool_id.to_string(),
         reason,
     })
 }
@@ -332,7 +332,7 @@ pub fn any_ffmpeg_present() -> bool {
 
 /// Resolve a runtime against an explicit capability list, for helpers that
 /// know what they need but not the whole tool (image decode/encode paths).
-pub fn resolve_with_caps(tool_id: &'static str, required: &[Capability]) -> Result<Runtime> {
+pub fn resolve_with_caps(tool_id: &str, required: &[Capability]) -> Result<Runtime> {
     resolve_impl(tool_id, required, candidates(), &|p| caps_for(p))
 }
 
@@ -493,11 +493,175 @@ pub fn required_caps(tool: &Tool) -> Vec<Capability> {
     }
 }
 
+/// Capabilities one concrete job needs — the job-level refinement of
+/// [`required_caps`] (issue #23). `input_ext` is the actual input's
+/// extension; `output_ext` is the job's output extension with "same"
+/// already resolved by the caller. The specialization only ever narrows
+/// what a job declares, never widens it:
+///
+/// - Demuxers: only the actual input's demuxer is kept, plus any
+///   demuxer not attributable to an accepted input format (e.g. concat).
+/// - Decoders: when the input extension maps to a specific decoder
+///   (heic/heif → hevc, avif → av1), only that decoder is kept.
+/// - Encoders: derived from the output extension for the "same"-output
+///   editors (audio-cropper, image-resizer); built-in encoders need no
+///   capability. Other tools keep their tool-level encoders.
+/// - audio-cropper's `afade` filter is declared only when a fade is on.
+pub fn required_caps_for_job(
+    tool: &Tool,
+    input_ext: &str,
+    output_ext: &str,
+    options: &Options,
+) -> Vec<Capability> {
+    use Capability::*;
+    let mut caps = required_caps(tool);
+    if caps.is_empty() {
+        return caps;
+    }
+
+    if caps.iter().any(|c| matches!(c, Demuxer(_))) {
+        let actual = demuxer_for(input_ext);
+        caps.retain(|c| match c {
+            Demuxer(name) => {
+                Some(*name) == actual
+                    || !tool
+                        .input_formats
+                        .iter()
+                        .any(|ext| demuxer_for(ext) == Some(*name))
+            }
+            _ => true,
+        });
+        if let Some(name) = actual {
+            let cap = Demuxer(name);
+            if !caps.contains(&cap) {
+                caps.push(cap);
+            }
+        }
+    }
+
+    if caps.iter().any(|c| matches!(c, Decoder(_))) {
+        let mapped = match input_ext {
+            "heic" | "heif" => Some("hevc"),
+            "avif" => Some("av1"),
+            _ => None,
+        };
+        if let Some(decoder) = mapped {
+            caps.retain(|c| !matches!(c, Decoder(_)));
+            caps.push(Decoder(decoder));
+        }
+    }
+
+    match tool.id {
+        "audio-cropper" => {
+            caps.retain(|c| !matches!(c, Encoder(_)));
+            match output_ext {
+                "mp3" => caps.push(Encoder("libmp3lame")),
+                "ogg" => caps.push(Encoder("libvorbis")),
+                "opus" => caps.push(Encoder("libopus")),
+                "wma" => caps.push(Encoder("wmav2")),
+                // Built-in encoders (aac, pcm_s16le, flac) exist in
+                // every build and stay undeclared per the rule above.
+                _ => {}
+            }
+            let fades = options.flag("fade_in", false) || options.flag("fade_out", false);
+            if !fades {
+                caps.retain(|c| !matches!(c, Filter("afade")));
+            }
+        }
+        "image-resizer" => {
+            caps.retain(|c| !matches!(c, Encoder(_)));
+            if output_ext == "webp" {
+                caps.push(Encoder("libwebp"));
+            }
+        }
+        _ => {}
+    }
+
+    // input_demuxers can declare the same demuxer twice (ogg and opus
+    // both demux through "ogg"); job-level lists stay deduplicated.
+    let mut unique: Vec<Capability> = Vec::with_capacity(caps.len());
+    for cap in caps {
+        if !unique.contains(&cap) {
+            unique.push(cap);
+        }
+    }
+    unique
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::TOOLS;
-    use crate::types::ToolKind;
+    use crate::types::{OptionValue, ToolKind};
+
+    fn job_caps(tool_id: &str, input_ext: &str, output_ext: &str) -> Vec<Capability> {
+        let tool = crate::registry::find_tool(tool_id).unwrap();
+        required_caps_for_job(tool, input_ext, output_ext, &Options::new())
+    }
+
+    fn demuxer_names(caps: &[Capability]) -> Vec<&'static str> {
+        caps.iter()
+            .filter_map(|c| match c {
+                Capability::Demuxer(n) => Some(*n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn job_caps_audio_cropper_specializes_encoder_and_demuxers() {
+        // Issue #23: an ogg job needs libvorbis only — not the union of
+        // every variable encoder the tool-level caps declare.
+        let caps = job_caps("audio-cropper", "ogg", "ogg");
+        assert!(caps.contains(&Capability::Encoder("libvorbis")));
+        for other in ["libmp3lame", "libopus", "wmav2"] {
+            assert!(
+                !caps.contains(&Capability::Encoder(other)),
+                "unexpected {other}"
+            );
+        }
+        assert_eq!(demuxer_names(&caps), vec!["ogg"]);
+        // No fades requested: afade is not needed.
+        assert!(!caps.contains(&Capability::Filter("afade")));
+    }
+
+    #[test]
+    fn job_caps_audio_cropper_fades_add_afade() {
+        let tool = crate::registry::find_tool("audio-cropper").unwrap();
+        let mut options = Options::new();
+        options.insert("fade_in".to_string(), OptionValue::Bool(true));
+        let caps = required_caps_for_job(tool, "mp3", "mp3", &options);
+        assert!(caps.contains(&Capability::Filter("afade")));
+        assert!(caps.contains(&Capability::Encoder("libmp3lame")));
+        assert_eq!(demuxer_names(&caps), vec!["mp3"]);
+    }
+
+    #[test]
+    fn job_caps_image_resizer_only_needs_libwebp_for_webp() {
+        // Issue #23/#24: png output encodes through the image crate —
+        // fully offline, no FFmpeg capability at all.
+        assert!(job_caps("image-resizer", "png", "png").is_empty());
+        assert_eq!(
+            job_caps("image-resizer", "png", "webp"),
+            vec![Capability::Encoder("libwebp")]
+        );
+    }
+
+    #[test]
+    fn job_caps_heic_decode_keeps_mov_and_hevc() {
+        assert_eq!(
+            job_caps("heic-to-jpg", "heic", "jpg"),
+            vec![Capability::Demuxer("mov"), Capability::Decoder("hevc")]
+        );
+    }
+
+    #[test]
+    fn job_caps_multi_format_tool_drops_sibling_demuxers() {
+        // video-editor accepts many containers; an mp4 job needs only
+        // the mov demuxer, not every sibling's.
+        let caps = job_caps("video-editor", "mp4", "mp4");
+        assert_eq!(demuxer_names(&caps), vec!["mov"]);
+    }
 
     #[test]
     fn audio_cropper_declares_every_variable_encoder() {

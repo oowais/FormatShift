@@ -4,6 +4,7 @@
 //! generated from these types. See `registry.rs` for the full inventory.
 
 use crate::error::{Error, Result};
+use crate::runtime::Capability;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -304,6 +305,10 @@ pub struct Job {
     pub inputs: Vec<PathBuf>,
     pub output: PathBuf,
     pub options: Options,
+    /// Capabilities this job needs from the FFmpeg runtime, computed when
+    /// the job is built (issue #23). Empty means "no job-level
+    /// declaration" — resolvers fall back to the tool-level caps.
+    pub caps: Vec<Capability>,
     pub status: JobStatus,
     /// 0.0 – 1.0.
     pub progress: f32,
@@ -321,6 +326,7 @@ impl Job {
             input,
             output,
             options,
+            caps: vec![],
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,
@@ -347,6 +353,7 @@ impl Job {
             inputs,
             output,
             options,
+            caps: vec![],
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,

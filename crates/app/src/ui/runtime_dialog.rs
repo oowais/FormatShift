@@ -42,6 +42,13 @@ impl AppView {
             .gap_4()
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(title));
 
+        // Issue #23: show why this runtime is needed when job-level
+        // gating opened the dialog.
+        let reason = self.model.dialog_reason().map(str::to_string);
+        if let Some(reason) = reason {
+            card = card.child(div().text_sm().text_color(t.text_muted).child(reason));
+        }
+
         match phase {
             DialogPhase::Confirm => {
                 card = card
@@ -166,6 +173,23 @@ impl AppView {
         )
     }
 
+    /// Background capability probe (issue #23): the sidebar dot should
+    /// reflect a *usable* FFmpeg, not just an existing one. `resolve_any`
+    /// runs the binary, so it must stay off the foreground thread.
+    pub(crate) fn spawn_ffmpeg_probe(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let usable = cx
+                .background_executor()
+                .spawn(async move { formatshift_core::runtime::resolve_any().is_ok() })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.model.apply_ffmpeg_probe(usable);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Poll the model's background download until it finishes, folding
     /// progress and the final result into view state.
     pub(crate) fn spawn_download_poller(&self, cx: &mut Context<Self>) {
@@ -176,7 +200,11 @@ impl AppView {
                     .await;
                 let active = this
                     .update(cx, |view, cx| {
-                        view.model.poll_download();
+                        if view.model.poll_download() {
+                            // Install just finished: re-probe usability in
+                            // the background (issue #23).
+                            view.spawn_ffmpeg_probe(cx);
+                        }
                         cx.notify();
                         view.model.download_active()
                     })

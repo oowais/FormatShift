@@ -224,6 +224,19 @@ fn execute_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -
     }
 }
 
+/// Resolve the runtime for a job: the capabilities declared when the job
+/// was built when present (issue #23 — the same list the UI gated on),
+/// else the tool-level caps (jobs constructed directly via `Job::new`).
+/// Only call this at sites that resolve a runtime today; offline arms
+/// (e.g. the privacy cleaner's image strip) must keep not resolving.
+fn resolve_for_job(job: &Job, tool: &Tool) -> Result<runtime::Runtime> {
+    if job.caps.is_empty() {
+        runtime::resolve_for_tool(tool)
+    } else {
+        runtime::resolve_with_caps(&job.tool_id, &job.caps)
+    }
+}
+
 fn run_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -> Result<()> {
     if cancel.load(Ordering::SeqCst) {
         return Err(Error::Cancelled);
@@ -232,7 +245,7 @@ fn run_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -> Re
         .ok_or_else(|| Error::InvalidInput(format!("unknown tool: {}", job.tool_id)))?;
     match tool.kind {
         ToolKind::Ffmpeg => {
-            let rt = runtime::resolve_for_tool(tool)?;
+            let rt = resolve_for_job(job, tool)?;
             let bin = &rt.bin;
             // Remux before re-encode: probe the input so the argument
             // builder can stream-copy when the codecs fit the target.
@@ -270,7 +283,7 @@ fn run_job(job: &Job, cancel: &AtomicBool, event_tx: &Sender<EngineEvent>) -> Re
         ToolKind::Editor => run_editor_job(tool, job, cancel, event_tx),
         ToolKind::Metadata => run_metadata_job(tool, job, cancel, event_tx),
         ToolKind::Frames => {
-            let rt = runtime::resolve_for_tool(tool)?;
+            let rt = resolve_for_job(job, tool)?;
             crate::tools::frames::run_frames_tool(job, cancel, event_tx, &rt.bin)
         }
         other => Err(Error::Unsupported(format!(
@@ -289,7 +302,7 @@ fn run_editor_job(
 ) -> Result<()> {
     match tool.id {
         "video-editor" | "audio-cropper" => {
-            let rt = runtime::resolve_for_tool(tool)?;
+            let rt = resolve_for_job(job, tool)?;
             let bin = &rt.bin;
             let info = ffmpeg::probe_streams(&bin.ffprobe, &job.input)?;
             let args = match tool.id {
@@ -330,7 +343,7 @@ fn run_metadata_job(
         .to_lowercase();
     match ext.as_str() {
         "mp4" | "mov" | "avif" => {
-            let rt = runtime::resolve_for_tool(tool)?;
+            let rt = resolve_for_job(job, tool)?;
             let args = metadata::remux_args(&job.input, &job.output);
             run_ffmpeg_argv(job, cancel, event_tx, &rt.bin, args)
         }
@@ -438,6 +451,11 @@ pub fn build_job_multi(
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
+    let out_ext = if tool.output_format == "same" {
+        ext.clone()
+    } else {
+        tool.output_format.to_string()
+    };
     let (dir, _warning) = resolve_output_dir(output_dir, tool)?;
     let output = if tool.id == "video-to-frames" {
         // Frames jobs output either a directory of JPGs or a single PDF.
@@ -447,14 +465,14 @@ pub fn build_job_multi(
             unique_frames_dir(&dir, first)
         }
     } else {
-        let out_ext = if tool.output_format == "same" {
-            ext
-        } else {
-            tool.output_format.to_string()
-        };
         unique_output_path(&dir, first, &out_ext)
     };
-    Job::with_inputs(0, tool_id, inputs.to_vec(), output, options)
+    // Issue #23: declare the capabilities this concrete job needs so the
+    // runner resolves the same list the UI gated on.
+    let caps = runtime::required_caps_for_job(tool, &ext, &out_ext, &options);
+    let mut job = Job::with_inputs(0, tool_id, inputs.to_vec(), output, options)?;
+    job.caps = caps;
+    Ok(job)
 }
 
 /// Resolve the output directory: user-chosen, else the media-type default,

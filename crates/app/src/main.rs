@@ -358,6 +358,9 @@ fn main() {
                     view.update(cx, |this, view_cx| {
                         this.start_background_update_check(view_cx);
                         this.spawn_update_scheduler(view_cx);
+                        // Issue #23: refine the runtime dot from a real
+                        // capability probe, off the foreground thread.
+                        this.spawn_ffmpeg_probe(view_cx);
                     });
                     view
                 },

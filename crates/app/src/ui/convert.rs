@@ -4,7 +4,9 @@
 //! panel itself lives in detail_panel.rs; all state lives in the model.
 
 use crate::AppView;
-use formatshift_appmodel::{required_runtimes, RuntimeStatus};
+use formatshift_appmodel::{required_runtimes, RuntimeKind, RuntimeStatus};
+use formatshift_core::runtime::{required_caps_for_job, resolve_with_caps};
+use formatshift_core::Error;
 use gpui_kit::Context;
 use std::time::Duration;
 
@@ -125,17 +127,51 @@ impl AppView {
 
     /// Gate on runtime availability, then submit the staged files. When a
     /// required runtime is missing, the consent dialog opens instead and
-    /// the user re-clicks Convert once it is installed.
+    /// the user re-clicks Convert once it is installed. FFmpeg is gated
+    /// per job on the capabilities the staged input actually needs
+    /// (issue #23); the upscaler stays a plain status check.
     pub(crate) fn submit_jobs(&mut self, cx: &mut Context<Self>) {
         let Some(tool) = self.model.selected_tool() else {
             return;
         };
         let options = self.model.options_for(tool);
+        // Upscaler consent stays option-driven; FFmpeg gating moved to
+        // per-job capability resolution below (issue #23).
         for kind in required_runtimes(tool, &options) {
-            if self.model.runtime_status(kind) != RuntimeStatus::Ready {
+            if kind == RuntimeKind::Upscaler
+                && self.model.runtime_status(kind) != RuntimeStatus::Ready
+            {
                 self.model.open_runtime_dialog(kind);
                 cx.notify();
                 return;
+            }
+        }
+        // Issue #23: gate FFmpeg on the capabilities THIS job needs, not
+        // on mere existence. The resolver's reason is shown in the
+        // consent dialog.
+        if let Some(first) = self.model.input_files().first() {
+            let input_ext = first
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let output_ext = if tool.output_format == "same" {
+                input_ext.clone()
+            } else {
+                tool.output_format.to_string()
+            };
+            let caps = required_caps_for_job(tool, &input_ext, &output_ext, &options);
+            if !caps.is_empty() {
+                if let Err(e) = resolve_with_caps(tool.id, &caps) {
+                    let reason = match e {
+                        Error::RuntimeRequired { reason, .. } => reason,
+                        other => other.to_string(),
+                    };
+                    self.model
+                        .open_runtime_dialog_with_reason(RuntimeKind::Ffmpeg, reason);
+                    cx.notify();
+                    return;
+                }
             }
         }
         if self.model.submit_staged(&self.engine).is_ok() {

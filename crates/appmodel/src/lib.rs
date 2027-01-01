@@ -110,6 +110,9 @@ pub struct AppModel {
     ffmpeg_status: RuntimeStatus,
     upscaler_status: RuntimeStatus,
     dialog: Option<RuntimeKind>,
+    /// Why the runtime dialog opened (issue #23): the capability reason
+    /// from job-level gating, shown as muted text in the dialog.
+    dialog_reason: Option<String>,
     download: Option<DownloadTask>,
     download_progress: f32,
     download_error: Option<String>,
@@ -140,6 +143,7 @@ impl AppModel {
             ffmpeg_status: RuntimeStatus::Missing,
             upscaler_status: RuntimeStatus::Missing,
             dialog: None,
+            dialog_reason: None,
             download: None,
             download_progress: 0.0,
             download_error: None,
@@ -389,6 +393,16 @@ impl AppModel {
         };
     }
 
+    /// Refine the FFmpeg status from a background capability probe
+    /// (issue #23): an existing binary is not necessarily a usable one.
+    pub fn apply_ffmpeg_probe(&mut self, usable: bool) {
+        self.ffmpeg_status = if usable {
+            RuntimeStatus::Ready
+        } else {
+            RuntimeStatus::Missing
+        };
+    }
+
     pub fn runtime_status(&self, kind: RuntimeKind) -> RuntimeStatus {
         match kind {
             RuntimeKind::Ffmpeg => self.ffmpeg_status,
@@ -406,6 +420,18 @@ impl AppModel {
     pub fn open_runtime_dialog(&mut self, kind: RuntimeKind) {
         self.dialog = Some(kind);
         self.download_error = None;
+        self.dialog_reason = None;
+    }
+
+    /// Open the dialog with the capability reason that triggered it
+    /// (issue #23 job-level gating).
+    pub fn open_runtime_dialog_with_reason(&mut self, kind: RuntimeKind, reason: String) {
+        self.open_runtime_dialog(kind);
+        self.dialog_reason = Some(reason);
+    }
+
+    pub fn dialog_reason(&self) -> Option<&str> {
+        self.dialog_reason.as_deref()
     }
 
     /// Close the dialog; an active download is cancelled first.
@@ -413,6 +439,7 @@ impl AppModel {
         self.cancel_download();
         self.dialog = None;
         self.download_error = None;
+        self.dialog_reason = None;
     }
 
     pub fn runtime_dialog(&self) -> Option<RuntimeKind> {
@@ -483,38 +510,46 @@ impl AppModel {
 
     /// Fold background download state into the model. Call periodically
     /// while `download_active()` is true.
-    pub fn poll_download(&mut self) {
+    /// Fold a finished download into the state. Returns true exactly when
+    /// an install completed successfully — the view uses that edge to
+    /// re-probe runtime usability (issue #23).
+    pub fn poll_download(&mut self) -> bool {
         let Some(task) = self.download.as_ref() else {
-            return;
+            return false;
         };
         self.download_progress = *lock_recover(&task.progress);
         if lock_recover(&task.result).is_none() {
-            return; // still running
+            return false; // still running
         }
         let Some(task) = self.download.take() else {
-            return;
+            return false;
         };
         if let Some(handle) = task.thread {
             let _ = handle.join();
         }
         let outcome = lock_recover(&task.result).take();
         let Some(outcome) = outcome else {
-            return;
+            return false;
         };
         match outcome {
             Ok(()) => {
                 self.set_runtime_status(task.kind, RuntimeStatus::Ready);
                 self.download_progress = 1.0;
                 self.dialog = None;
+                self.dialog_reason = None;
                 self.refresh_runtime_status();
+                true
             }
             Err(Error::Cancelled) => {
                 self.set_runtime_status(task.kind, RuntimeStatus::Missing);
                 self.dialog = None;
+                self.dialog_reason = None;
+                false
             }
             Err(e) => {
                 self.set_runtime_status(task.kind, RuntimeStatus::Failed);
                 self.download_error = Some(e.to_string());
+                false
             }
         }
     }

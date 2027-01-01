@@ -11,7 +11,7 @@
 //! `crates/core` stays headless per issue #11; this crate adds only
 //! client-side state, never conversion logic.
 
-use formatshift_core::engine::{Engine, EngineEvent, JobOutcome};
+use formatshift_core::engine::{resolve_output_dir, Engine, EngineEvent, JobOutcome};
 use formatshift_core::error::{Error, Result};
 use formatshift_core::registry::{count_by_category, find_tool, tools, tools_by_category};
 use formatshift_core::types::{option_default, Category, JobStatus, OptionValue, Options, Tool};
@@ -53,6 +53,8 @@ pub struct JobView {
     pub status: JobStatus,
     pub progress: f32,
     pub output: Option<PathBuf>,
+    /// Output-folder fallback warning captured at submit time (issue #26).
+    pub output_warning: Option<String>,
     pub error: Option<String>,
 }
 
@@ -294,12 +296,20 @@ impl AppModel {
         let tool = self
             .selected_tool()
             .ok_or_else(|| Error::InvalidInput("no tool selected".to_string()))?;
+        if inputs.is_empty() {
+            return Err(Error::InvalidInput("no input files".to_string()));
+        }
         let options = self.options_for(tool);
-        let output_dir = self.output_dir.clone();
-        let id = match inputs {
-            [] => return Err(Error::InvalidInput("no input files".to_string())),
-            [one] => engine.submit(tool.id, one, options, output_dir.as_deref())?,
-            many => engine.submit_multi(tool.id, many, options, output_dir.as_deref())?,
+        // Issue #26: resolve and validate the output folder here at
+        // submit time — never during render — and keep any fallback
+        // warning on the job view. The engine re-validates the resolved
+        // folder deterministically, so the job lands where the warning
+        // says.
+        let (resolved_dir, warning) = resolve_output_dir(self.output_dir.as_deref(), tool)?;
+        let id = if let [one] = inputs {
+            engine.submit(tool.id, one, options, Some(&resolved_dir))?
+        } else {
+            engine.submit_multi(tool.id, inputs, options, Some(&resolved_dir))?
         };
         // Issue #28: a started conversion stops any in-flight updater
         // task — the repo rule forbids updater network activity during
@@ -314,6 +324,7 @@ impl AppModel {
                 status: JobStatus::Queued,
                 progress: 0.0,
                 output: None,
+                output_warning: warning,
                 error: None,
             },
         );
@@ -773,6 +784,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn submit_persists_output_fallback_warning() {
+        // Issue #26: writability is validated at submit time. When the
+        // requested folder is unwritable, the job falls back to the
+        // default folder and the warning stays visible on the job view.
+        let (engine, _events) = Engine::new(1);
+        let mut model = AppModel::new();
+        let unique = format!("formatshift-ow-{}", std::process::id());
+        let blocker = std::env::temp_dir().join(format!("{unique}.log"));
+        std::fs::write(&blocker, b"blocker").unwrap();
+        // A file where a directory is expected: create_dir_all fails.
+        let requested = blocker.join("child");
+        let input = std::env::temp_dir().join(format!("{unique}.jpg"));
+        std::fs::write(&input, b"not a real jpeg").unwrap();
+
+        model.select_tool(Some("jpg-to-pdf"));
+        model.set_output_dir(Some(requested));
+        let id = model
+            .submit(&engine, std::slice::from_ref(&input))
+            .expect("submit falls back instead of failing");
+        let warning = model
+            .job(id)
+            .and_then(|j| j.output_warning.as_deref())
+            .unwrap_or("");
+        assert!(warning.contains("not writable"), "warning: {warning}");
+
+        let _ = std::fs::remove_file(&blocker);
+        let _ = std::fs::remove_file(&input);
+    }
+
+    #[test]
     fn recent_jobs_returns_newest_first_capped() {
         let mut model = AppModel::new();
         for id in 1..=4 {
@@ -784,6 +825,7 @@ mod tests {
                     status: JobStatus::Done,
                     progress: 1.0,
                     output: None,
+                    output_warning: None,
                     error: None,
                 },
             );

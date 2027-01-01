@@ -530,6 +530,7 @@ mod tests {
                 status: JobStatus::Running,
                 progress: 0.5,
                 output: None,
+                output_warning: None,
                 error: None,
             },
         );
@@ -677,6 +678,7 @@ mod tests {
                 status: JobStatus::Running,
                 progress: 0.5,
                 output: None,
+                output_warning: None,
                 error: None,
             },
         );

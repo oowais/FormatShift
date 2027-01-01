@@ -622,4 +622,33 @@ mod tests {
 
         let _ = std::fs::remove_file(&file);
     }
+
+    /// Issue #26: rendering must have no filesystem side effects. A
+    /// requested output folder that does not exist must still not exist
+    /// after the inspector has been painted — resolve_output_dir used to
+    /// create_dir_all + write-probe it during render.
+    #[gpui_kit::test]
+    fn render_does_not_create_output_dirs(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        let requested =
+            std::env::temp_dir().join(format!("formatshift-render-pure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&requested);
+        assert!(!requested.exists());
+
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("mp4-to-gif"));
+                this.model.set_output_dir(Some(requested.clone()));
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            !requested.exists(),
+            "rendering created the requested output dir"
+        );
+        assert!(!requested.join(".formatshift-write-test").exists());
+        let _ = std::fs::remove_dir_all(&requested);
+    }
 }

@@ -13,7 +13,7 @@ use crate::ui::theme::ThemeTokens;
 use crate::ui::tooltip::tooltip;
 use crate::AppView;
 use formatshift_appmodel::JobView;
-use formatshift_core::engine::resolve_output_dir;
+use formatshift_core::engine::default_output_dir;
 use formatshift_core::registry::find_tool;
 use formatshift_core::types::{JobStatus, OptionSpec, OptionValue};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,7 +24,6 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{div, prelude::*, px, Context, Entity, FontWeight, IntoElement, Window};
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 impl AppView {
     /// Build the input/slider entities behind the non-segmented option
@@ -601,10 +600,14 @@ impl AppView {
                     }
                 }
 
-                // Output destination: resolved default or user-chosen folder.
-                let dir = resolve_output_dir(self.model.output_dir().map(|p| p.as_path()), tool)
-                    .map(|(dir, _warning)| dir)
-                    .unwrap_or_else(|_| PathBuf::from("Choose output folder"));
+                // Output destination: user-chosen folder or the pure default
+                // path. Issue #26: rendering must stay pure — writability is
+                // validated at submit time, never here.
+                let dir = self
+                    .model
+                    .output_dir()
+                    .cloned()
+                    .unwrap_or_else(|| default_output_dir(tool));
                 let dir_name = dir
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -726,6 +729,15 @@ fn job_row(job: &JobView, t: ThemeTokens, cx: &mut Context<AppView>) -> impl Int
     );
     if let Some(error) = &job.error {
         row = row.child(div().text_xs().text_color(t.error).child(error.clone()));
+    }
+    // Issue #26: output-folder fallback warning, captured at submit time.
+    if let Some(warning) = &job.output_warning {
+        row = row.child(
+            div()
+                .text_xs()
+                .text_color(t.text_muted)
+                .child(warning.clone()),
+        );
     }
 
     let mut actions = div().flex().items_center().gap_3();

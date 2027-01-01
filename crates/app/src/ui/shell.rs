@@ -39,6 +39,20 @@ impl AppView {
                 // Ctrl+K toggles the palette from anywhere in the window.
                 if event.keystroke.modifiers.control && event.keystroke.key.as_str() == "k" {
                     this.toggle_command_palette(window, cx);
+                } else if event.keystroke.key.as_str() == "tab"
+                    && !event.keystroke.modifiers.control
+                {
+                    // Issue #30: GPUI does not bind Tab automatically —
+                    // wire Tab / Shift+Tab to the window's focus
+                    // navigation so every tab stop (picker, search, tool
+                    // grid, Change, Convert, sidebar) is keyboard
+                    // reachable. Inner controls that consume Tab keep
+                    // their own behavior.
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
                 }
             }))
             .size_full()

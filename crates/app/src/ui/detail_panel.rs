@@ -22,7 +22,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::{div, prelude::*, px, Context, Entity, FontWeight, IntoElement, Window};
+use gpui_kit::{
+    div, prelude::*, px, Context, Entity, FontWeight, IntoElement, KeyDownEvent, Window,
+};
 use std::collections::HashMap;
 
 impl AppView {
@@ -639,10 +641,20 @@ impl AppView {
                     .child(
                         div()
                             .id("output-change")
+                            // Issue #30: keyboard-operable link — own tab
+                            // stop, Enter/Space activate, visible focus.
+                            .track_focus(&self.change_focus)
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    this.pick_output_dir(cx);
+                                }
+                            }))
                             .text_xs()
                             .text_color(t.primary)
                             .cursor_pointer()
                             .hover(|s| s.underline())
+                            .focus(|s| s.underline())
                             .child("Change")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_output_dir(cx))),
                     );
@@ -684,6 +696,10 @@ impl AppView {
                         .w_full()
                         .large()
                         .disabled(!can_convert)
+                        // Issue #30: explicit focus handle so the button
+                        // is a stable, testable tab stop (Kit buttons are
+                        // Enter/Space-activatable natively).
+                        .track_focus(&self.convert_focus)
                         .on_click(move |_, _, cx| {
                             let _ = view.update(cx, |this, view_cx| this.submit_jobs(view_cx));
                         }),

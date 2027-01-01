@@ -20,7 +20,7 @@ use formatshift_core::types::{Category, Tool};
 use gpui_kit::component::combobox::Combobox;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::label::Label;
-use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
+use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement, KeyDownEvent};
 
 impl AppView {
     pub(crate) fn render_center(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -32,9 +32,52 @@ impl AppView {
         let tools = self.model.visible_tools();
         let t = theme::tokens(self.theme_mode);
         let grouped = self.model.category().is_none();
+        // Issue #30: roving cursor highlight — while the grid holds
+        // keyboard focus, the cursor card shows a ring (arrows move the
+        // cursor, Enter/Space selects).
+        let cursor_id = if self.grid_focused {
+            self.grid_cursor.and_then(|i| tools.get(i).map(|t| t.id))
+        } else {
+            None
+        };
 
         let mut scroll = div()
             .id("tool-scroll")
+            .track_focus(&self.grid_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // Issue #30: roving cursor over the visible tools —
+                // Left/Up = previous, Right/Down = next, Enter/Space
+                // selects the cursor tool.
+                let key = event.keystroke.key.as_str();
+                let tools = this.model.visible_tools();
+                if tools.is_empty() {
+                    return;
+                }
+                let n = tools.len();
+                match key {
+                    "left" | "up" => {
+                        let cur = this.grid_cursor.unwrap_or(0);
+                        this.grid_cursor = Some(if cur == 0 { n - 1 } else { cur - 1 });
+                        cx.notify();
+                    }
+                    "right" | "down" => {
+                        let cur = this.grid_cursor.unwrap_or(0);
+                        this.grid_cursor = Some((cur + 1) % n);
+                        cx.notify();
+                    }
+                    "enter" | "space" => {
+                        cx.stop_propagation();
+                        if let Some(cur) = this.grid_cursor {
+                            if let Some(tool) = tools.get(cur) {
+                                let id = tool.id;
+                                this.model.select_tool(Some(id));
+                                cx.notify();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }))
             .flex_1()
             .overflow_y_scroll()
             .flex()
@@ -67,10 +110,10 @@ impl AppView {
                                 items.len()
                             )),
                     )
-                    .child(self.tool_grid(&items, selected, t, cx));
+                    .child(self.tool_grid(&items, selected, cursor_id, t, cx));
             }
         } else {
-            scroll = scroll.child(self.tool_grid(&tools, selected, t, cx));
+            scroll = scroll.child(self.tool_grid(&tools, selected, cursor_id, t, cx));
         }
 
         div()
@@ -127,12 +170,19 @@ impl AppView {
         &mut self,
         tools: &[&'static Tool],
         selected: Option<&'static str>,
+        cursor: Option<&'static str>,
         t: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut grid = div().flex().flex_wrap().gap_3().w_full();
         for tool in tools {
-            grid = grid.child(self.tool_card(tool, selected == Some(tool.id), t, cx));
+            grid = grid.child(self.tool_card(
+                tool,
+                selected == Some(tool.id),
+                cursor == Some(tool.id),
+                t,
+                cx,
+            ));
         }
         grid
     }
@@ -141,6 +191,7 @@ impl AppView {
         &mut self,
         tool: &'static Tool,
         is_selected: bool,
+        is_cursor: bool,
         t: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -166,6 +217,9 @@ impl AppView {
             .when(!is_selected, |d| {
                 d.bg(t.surface).hover(|s| s.bg(t.surface_hover))
             })
+            // Issue #30: keyboard cursor ring — thicker primary border,
+            // distinct from the selected card's 1px border + soft fill.
+            .when(is_cursor, |d| d.border_2().border_color(t.primary))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.select_tool(Some(id));
                 cx.notify();

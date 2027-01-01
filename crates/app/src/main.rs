@@ -86,6 +86,14 @@ struct AppView {
     /// from, to); slider keys are "{tool_id}/{option_id}".
     option_inputs: HashMap<String, Entity<InputState>>,
     option_sliders: HashMap<String, Entity<SliderState>>,
+    /// Issue #30: keyboard navigation. The tool grid is a single tab stop
+    /// with a roving cursor; the output Change link and the Convert button
+    /// are their own tab stops.
+    grid_focus: FocusHandle,
+    change_focus: FocusHandle,
+    convert_focus: FocusHandle,
+    grid_cursor: Option<usize>,
+    grid_focused: bool,
 }
 
 impl Render for AppView {
@@ -149,6 +157,32 @@ impl AppView {
         // slider); segmented, toggle and aspect-ratio options are pure
         // pills/switch and need no entities.
         let (option_inputs, option_sliders) = Self::build_option_editors(window, cx);
+        // Issue #30: keyboard tab stops. FocusHandle defaults to
+        // tab_stop(false), so each handle opts in explicitly.
+        let grid_focus = cx.focus_handle().tab_stop(true);
+        let change_focus = cx.focus_handle().tab_stop(true);
+        let convert_focus = cx.focus_handle().tab_stop(true);
+        // Roving cursor: entering the grid by keyboard starts the cursor
+        // on the selected tool (or the first visible one); leaving clears
+        // it so the highlight never lingers.
+        cx.on_focus(&grid_focus, window, |this, _, cx| {
+            this.grid_focused = true;
+            let tools = this.model.visible_tools();
+            this.grid_cursor = Some(
+                this.model
+                    .selected_tool()
+                    .and_then(|sel| tools.iter().position(|t| t.id == sel.id))
+                    .unwrap_or(0),
+            );
+            cx.notify();
+        })
+        .detach();
+        cx.on_blur(&grid_focus, window, |this, _, cx| {
+            this.grid_focused = false;
+            this.grid_cursor = None;
+            cx.notify();
+        })
+        .detach();
         AppView {
             model: AppModel::new(),
             theme_mode,
@@ -167,6 +201,11 @@ impl AppView {
             picker_to,
             option_inputs,
             option_sliders,
+            grid_focus,
+            change_focus,
+            convert_focus,
+            grid_cursor: None,
+            grid_focused: false,
             engine,
             engine_events,
         }
@@ -650,5 +689,129 @@ mod tests {
         );
         assert!(!requested.join(".formatshift-write-test").exists());
         let _ = std::fs::remove_dir_all(&requested);
+    }
+
+    /// Issue #30: the tool grid is one tab stop with a roving cursor —
+    /// arrows move it and Enter selects the cursor tool.
+    #[gpui_kit::test]
+    fn tool_grid_keyboard_cursor_selects_tool(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("mp4-to-gif"));
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            // Focus the grid: the cursor starts on the selected tool.
+            let grid = view.read(cx).grid_focus.clone();
+            window.focus(&grid, cx);
+            window.draw(cx).clear(cx);
+        });
+        // mp4-to-gif is the first visible tool; the next in registry
+        // order is mov-to-mp4.
+        cx.simulate_keystrokes("right");
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            let selected = view.read(cx).model.selected_tool().map(|t| t.id);
+            assert_eq!(
+                selected,
+                Some("mov-to-mp4"),
+                "Enter did not select the cursor tool"
+            );
+        });
+    }
+
+    /// Issue #30: Tab moves focus between tab stops (wired at the shell
+    /// root), and Enter on the focused Convert button submits the staged
+    /// job — Kit buttons activate natively on Enter/Space.
+    #[gpui_kit::test]
+    fn tab_moves_focus_and_enter_on_convert_submits(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        let input =
+            std::env::temp_dir().join(format!("formatshift-kbd-{}.jpg", std::process::id()));
+        std::fs::write(&input, b"not a real jpeg").unwrap();
+
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                // Offline tool: no runtime gating stands between Enter
+                // and the queued job.
+                this.model.select_tool(Some("jpg-to-pdf"));
+                this.model.set_input_files(vec![input.clone()]);
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let grid = view.read(cx).grid_focus.clone();
+            window.focus(&grid, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        // Tab must move focus off the grid (shell-root wiring).
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| {
+            let grid = view.read(cx).grid_focus.clone();
+            assert!(
+                !grid.is_focused(window),
+                "Tab did not move focus off the grid"
+            );
+        });
+
+        // Focus Convert directly and activate it with Enter.
+        cx.update(|window, cx| {
+            let convert = view.read(cx).convert_focus.clone();
+            window.focus(&convert, cx);
+            window.draw(cx).clear(cx);
+        });
+        // Native button activation needs the full key down+up pair:
+        // simulate_keystrokes only dispatches KeyDown (GPUI's
+        // dispatch_keystroke sends no KeyUp), so dispatch both here —
+        // the same shape real OS input delivers.
+        cx.update(|window, cx| {
+            let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+            window.dispatch_event(
+                gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
+        cx.update(|_, cx| {
+            assert!(
+                !view.read(cx).model.recent_jobs(1).is_empty(),
+                "Enter on Convert did not submit a job"
+            );
+        });
+
+        let _ = std::fs::remove_file(&input);
+    }
+
+    /// Issue #30: the output Change link is its own tab stop and Enter
+    /// activates it (the native picker pends harmlessly in tests).
+    #[gpui_kit::test]
+    fn change_link_is_keyboard_operable(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("mp4-to-gif"));
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let change = view.read(cx).change_focus.clone();
+            window.focus(&change, cx);
+            window.draw(cx).clear(cx);
+            assert!(change.is_focused(window), "Change link did not take focus");
+        });
+        // Enter opens the native folder picker; on the headless test
+        // platform the prompt never resolves, which must not panic.
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| {
+            let change = view.read(cx).change_focus.clone();
+            assert!(change.is_focused(window));
+        });
     }
 }

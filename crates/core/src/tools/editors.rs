@@ -50,52 +50,77 @@ pub fn build_video_editor_args(
     };
     let mut vf_used = false;
 
-    // Aspect ratio.
-    let mut filtered_video = false;
-    if let Some((ratio, mode)) = options.aspect("aspect") {
-        if ratio != "original" {
-            if info.width == 0 || info.height == 0 {
-                return Err(Error::InvalidInput(
-                    "cannot determine input dimensions for aspect change".into(),
-                ));
+    // Phase C2: free-form crop rectangle. When set (not full frame), it
+    // overrides the aspect-ratio crop entirely — the user has manually
+    // chosen the region of interest.
+    let crop_rect = options.rect("crop_rect");
+    let crop_active = matches!(
+        crop_rect,
+        Some((x, y, w, h)) if (x, y, w, h) != (0.0, 0.0, 1.0, 1.0)
+    );
+    if crop_active {
+        if let Some((x, y, w, h)) = crop_rect {
+            let x = x.clamp(0.0, 0.99);
+            let y = y.clamp(0.0, 0.99);
+            let w = w.clamp(0.01, 1.0 - x);
+            let h = h.clamp(0.01, 1.0 - y);
+            let mut vf = format!("crop=iw*{w}:ih*{h}:iw*{x}:ih*{y}");
+            if let Some(scale) = &scale_vf {
+                vf.push_str(&format!(",{scale}"));
             }
-            let (rw, rh) = parse_ratio(&ratio)?;
-            match mode {
-                AspectMode::Blur => {
-                    let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
-                    let tail = match &scale_vf {
-                        Some(scale) => {
-                            format!("overlay=(W-w)/2:(H-h)/2:eval=frame[vpre];[vpre]{scale}[v]")
+            args.extend(["-vf".into(), vf]);
+            vf_used = true;
+        }
+    }
+
+    // Aspect ratio — skipped when a manual crop rect is active.
+    let mut filtered_video = false;
+    if !crop_active {
+        if let Some((ratio, mode)) = options.aspect("aspect") {
+            if ratio != "original" {
+                if info.width == 0 || info.height == 0 {
+                    return Err(Error::InvalidInput(
+                        "cannot determine input dimensions for aspect change".into(),
+                    ));
+                }
+                let (rw, rh) = parse_ratio(&ratio)?;
+                match mode {
+                    AspectMode::Blur => {
+                        let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
+                        let tail = match &scale_vf {
+                            Some(scale) => {
+                                format!("overlay=(W-w)/2:(H-h)/2:eval=frame[vpre];[vpre]{scale}[v]")
+                            }
+                            None => "overlay=(W-w)/2:(H-h)/2:eval=frame[v]".to_string(),
+                        };
+                        let graph = format!(
+                            "[0:v]split=2[bg][fg];\
+                             [bg]scale={cw}:{ch}:force_original_aspect_ratio=increase,\
+                             crop={cw}:{ch},gblur=sigma=30[bgblur];\
+                             [fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease[fgfit];\
+                             [bgblur][fgfit]{tail}"
+                        );
+                        args.extend(["-filter_complex".into(), graph]);
+                        filtered_video = true;
+                    }
+                    AspectMode::Crop => {
+                        let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
+                        let mut vf = format!("crop={cw}:{ch}");
+                        if let Some(scale) = &scale_vf {
+                            vf.push_str(&format!(",{scale}"));
                         }
-                        None => "overlay=(W-w)/2:(H-h)/2:eval=frame[v]".to_string(),
-                    };
-                    let graph = format!(
-                        "[0:v]split=2[bg][fg];\
-                         [bg]scale={cw}:{ch}:force_original_aspect_ratio=increase,\
-                         crop={cw}:{ch},gblur=sigma=30[bgblur];\
-                         [fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease[fgfit];\
-                         [bgblur][fgfit]{tail}"
-                    );
-                    args.extend(["-filter_complex".into(), graph]);
-                    filtered_video = true;
-                }
-                AspectMode::Crop => {
-                    let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
-                    let mut vf = format!("crop={cw}:{ch}");
-                    if let Some(scale) = &scale_vf {
-                        vf.push_str(&format!(",{scale}"));
+                        args.extend(["-vf".into(), vf]);
+                        vf_used = true;
                     }
-                    args.extend(["-vf".into(), vf]);
-                    vf_used = true;
-                }
-                AspectMode::Bars => {
-                    let (cw, ch) = fit_canvas(info.width, info.height, rw, rh);
-                    let mut vf = format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black");
-                    if let Some(scale) = &scale_vf {
-                        vf.push_str(&format!(",{scale}"));
+                    AspectMode::Bars => {
+                        let (cw, ch) = fit_canvas(info.width, info.height, rw, rh);
+                        let mut vf = format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black");
+                        if let Some(scale) = &scale_vf {
+                            vf.push_str(&format!(",{scale}"));
+                        }
+                        args.extend(["-vf".into(), vf]);
+                        vf_used = true;
                     }
-                    args.extend(["-vf".into(), vf]);
-                    vf_used = true;
                 }
             }
         }

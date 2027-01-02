@@ -8,7 +8,7 @@
 use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
 use crate::AppView;
-use crate::TrimEdge;
+use crate::{CropCorner, TrimEdge};
 use formatshift_core::types::ToolKind;
 use gpui_kit::component::input::Input;
 use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
@@ -40,6 +40,23 @@ impl gpui_kit::Render for TrimGhost {
         div()
             .w(px(6.))
             .h(px(28.))
+            .rounded_full()
+            .bg(gpui_kit::rgb(0x8b5cf6))
+            .into_any_element()
+    }
+}
+
+/// Phase C2: drag ghost rendered while a crop corner handle is dragged.
+struct CropGhost;
+
+impl gpui_kit::Render for CropGhost {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .size(px(14.))
             .rounded_full()
             .bg(gpui_kit::rgb(0x8b5cf6))
             .into_any_element()
@@ -430,10 +447,29 @@ impl AppView {
             "video-editor" => {
                 if loaded {
                     if let Some(poster) = &self.preview_poster {
+                        // Phase C2: wrap the poster in an aspect-ratio
+                        // container so the crop overlay aligns exactly with
+                        // the displayed image. ObjectFit::Fill is safe here
+                        // because the container matches the video's ratio.
+                        let aspect = if self.preview_width > 0 && self.preview_height > 0 {
+                            self.preview_width as f32 / self.preview_height as f32
+                        } else {
+                            16.0 / 9.0
+                        };
+                        let (rx, ry, rw, rh) = self.crop_fractions("video-editor");
                         return frame(
-                            gpui_kit::img(poster.as_path())
-                                .object_fit(gpui_kit::ObjectFit::Contain)
-                                .size_full()
+                            div()
+                                .relative()
+                                .aspect_ratio(aspect)
+                                .max_w_full()
+                                .max_h_full()
+                                .w_full()
+                                .child(
+                                    gpui_kit::img(poster.as_path())
+                                        .object_fit(gpui_kit::ObjectFit::Fill)
+                                        .size_full(),
+                                )
+                                .child(self.crop_overlay("video-editor", (rx, ry, rw, rh), t, cx))
                                 .into_any_element(),
                         );
                     }
@@ -661,6 +697,232 @@ impl AppView {
             )
             .child(handle(TrimEdge::From, from, "from"))
             .child(handle(TrimEdge::To, to, "to"))
+            .into_any_element()
+    }
+
+    /// Phase C2: read the crop rectangle option as (x, y, w, h) fractions.
+    /// Returns the full frame (0, 0, 1, 1) when unset.
+    fn crop_fractions(&self, tool_id: &str) -> (f32, f32, f32, f32) {
+        let Some(tool) = self.model.selected_tool() else {
+            return (0.0, 0.0, 1.0, 1.0);
+        };
+        if tool.id != tool_id {
+            return (0.0, 0.0, 1.0, 1.0);
+        }
+        let options = self.model.options_for(tool);
+        match options.get("crop_rect") {
+            Some(formatshift_core::types::OptionValue::Rect { x, y, w, h }) => {
+                (*x as f32, *y as f32, *w as f32, *h as f32)
+            }
+            _ => (0.0, 0.0, 1.0, 1.0),
+        }
+    }
+
+    /// Phase C2: write a crop-corner drag into the crop_rect option.
+    /// `fx`/`fy` are the pointer position as fractions of the displayed
+    /// image (0.0-1.0). The dragged corner moves to the pointer; the
+    /// opposite corner stays anchored. Minimum crop size is 5%.
+    fn apply_crop_drag(
+        &mut self,
+        tool_id: &str,
+        corner: CropCorner,
+        fx: f32,
+        fy: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tool) = self.model.selected_tool() else {
+            return;
+        };
+        if tool.id != tool_id {
+            return;
+        }
+        let (x, y, w, h) = self.crop_fractions(tool_id);
+        let (x, y, w, h) = (x as f64, y as f64, w as f64, h as f64);
+        let (fx, fy) = (fx as f64, fy as f64);
+        const MIN: f64 = 0.05;
+
+        let (nx, ny, nw, nh) = match corner {
+            CropCorner::TopLeft => {
+                let nx = fx.clamp(0.0, x + w - MIN);
+                let ny = fy.clamp(0.0, y + h - MIN);
+                (nx, ny, (x + w) - nx, (y + h) - ny)
+            }
+            CropCorner::TopRight => {
+                let ny = fy.clamp(0.0, y + h - MIN);
+                let nw = (fx - x).clamp(MIN, 1.0 - x);
+                (x, ny, nw, (y + h) - ny)
+            }
+            CropCorner::BottomLeft => {
+                let nx = fx.clamp(0.0, x + w - MIN);
+                let nh = (fy - y).clamp(MIN, 1.0 - y);
+                (nx, y, (x + w) - nx, nh)
+            }
+            CropCorner::BottomRight => {
+                let nw = (fx - x).clamp(MIN, 1.0 - x);
+                let nh = (fy - y).clamp(MIN, 1.0 - y);
+                (x, y, nw, nh)
+            }
+        };
+        self.model.set_option(
+            tool_id,
+            "crop_rect",
+            formatshift_core::types::OptionValue::Rect {
+                x: nx,
+                y: ny,
+                w: nw,
+                h: nh,
+            },
+        );
+        cx.notify();
+    }
+
+    /// Phase C2: crop overlay on the poster frame — dimmed out-of-crop
+    /// regions, a border around the crop area, rule-of-thirds grid, and
+    /// four draggable corner handles. Drag writes the crop_rect option
+    /// continuously. `rect` is (x, y, w, h) as fractions of the frame.
+    fn crop_overlay(
+        &self,
+        tool_id: &str,
+        rect: (f32, f32, f32, f32),
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let (rx, ry, rw, rh) = rect;
+        let crop_active = (rx, ry, rw, rh) != (0.0, 0.0, 1.0, 1.0);
+        let handle = |corner: CropCorner, left: f32, top: f32, name: &str| {
+            div()
+                .id(format!("crop-handle-{name}"))
+                .absolute()
+                .left(gpui_kit::relative(left))
+                .top(gpui_kit::relative(top))
+                .size(px(14.))
+                .ml(px(-7.))
+                .mt(px(-7.))
+                .rounded_full()
+                .bg(t.primary)
+                .border_2()
+                .border_color(t.on_primary)
+                .cursor_pointer()
+                .on_drag(corner, |_c, _offset, _window, cx| cx.new(|_| CropGhost))
+                .into_any_element()
+        };
+        let drag_tool = tool_id.to_string();
+        let mut overlay = div()
+            .id("workspace-crop-overlay")
+            .absolute()
+            .size_full()
+            .can_drop(|payload, _, _| payload.is::<CropCorner>())
+            .on_drag_move::<CropCorner>(cx.listener(
+                move |this, event: &gpui_kit::DragMoveEvent<CropCorner>, _, cx| {
+                    let corner = *event.drag(cx);
+                    let w = f32::from(event.bounds.size.width);
+                    let h = f32::from(event.bounds.size.height);
+                    if w <= 0.0 || h <= 0.0 {
+                        return;
+                    }
+                    let fx = (f32::from(event.event.position.x - event.bounds.origin.x) / w)
+                        .clamp(0.0, 1.0);
+                    let fy = (f32::from(event.event.position.y - event.bounds.origin.y) / h)
+                        .clamp(0.0, 1.0);
+                    this.apply_crop_drag(&drag_tool, corner, fx, fy, cx);
+                },
+            ));
+
+        if crop_active {
+            // Dimmed regions outside the crop rect (top, bottom, left, right).
+            overlay = overlay
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .top(px(0.))
+                        .h(gpui_kit::relative(ry))
+                        .bg(t.scrim),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
+                        .h(gpui_kit::relative(1.0 - ry - rh))
+                        .bg(t.scrim),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(gpui_kit::relative(ry))
+                        .h(gpui_kit::relative(rh))
+                        .w(gpui_kit::relative(rx))
+                        .bg(t.scrim),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(0.))
+                        .top(gpui_kit::relative(ry))
+                        .h(gpui_kit::relative(rh))
+                        .w(gpui_kit::relative(1.0 - rx - rw))
+                        .bg(t.scrim),
+                )
+                // Crop area border.
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui_kit::relative(rx))
+                        .top(gpui_kit::relative(ry))
+                        .w(gpui_kit::relative(rw))
+                        .h(gpui_kit::relative(rh))
+                        .border_2()
+                        .border_color(t.primary),
+                )
+                // Rule-of-thirds grid lines.
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui_kit::relative(rx + rw / 3.0))
+                        .top(gpui_kit::relative(ry))
+                        .w(px(1.))
+                        .h(gpui_kit::relative(rh))
+                        .bg(t.primary.opacity(0.4)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui_kit::relative(rx + 2.0 * rw / 3.0))
+                        .top(gpui_kit::relative(ry))
+                        .w(px(1.))
+                        .h(gpui_kit::relative(rh))
+                        .bg(t.primary.opacity(0.4)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui_kit::relative(rx))
+                        .top(gpui_kit::relative(ry + rh / 3.0))
+                        .h(px(1.))
+                        .w(gpui_kit::relative(rw))
+                        .bg(t.primary.opacity(0.4)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui_kit::relative(rx))
+                        .top(gpui_kit::relative(ry + 2.0 * rh / 3.0))
+                        .h(px(1.))
+                        .w(gpui_kit::relative(rw))
+                        .bg(t.primary.opacity(0.4)),
+                );
+        }
+
+        // Corner handles always visible so the user can start a crop.
+        overlay
+            .child(handle(CropCorner::TopLeft, rx, ry, "tl"))
+            .child(handle(CropCorner::TopRight, rx + rw, ry, "tr"))
+            .child(handle(CropCorner::BottomLeft, rx, ry + rh, "bl"))
+            .child(handle(CropCorner::BottomRight, rx + rw, ry + rh, "br"))
             .into_any_element()
     }
 

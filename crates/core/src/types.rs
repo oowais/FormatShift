@@ -128,6 +128,13 @@ pub enum OptionSpec {
         default_ratio: &'static str,
         default_mode: AspectMode,
     },
+    /// Free-form crop rectangle as fractions of the frame (0.0-1.0).
+    /// Manipulated via drag handles in the editor workspace, not rendered
+    /// as a standard detail-panel control.
+    CropRect {
+        id: &'static str,
+        label: &'static str,
+    },
 }
 
 impl OptionSpec {
@@ -138,7 +145,8 @@ impl OptionSpec {
             | OptionSpec::Text { id, .. }
             | OptionSpec::Slider { id, .. }
             | OptionSpec::Toggle { id, .. }
-            | OptionSpec::AspectRatio { id, .. } => id,
+            | OptionSpec::AspectRatio { id, .. }
+            | OptionSpec::CropRect { id, .. } => id,
         }
     }
 
@@ -149,7 +157,8 @@ impl OptionSpec {
             | OptionSpec::Text { label, .. }
             | OptionSpec::Slider { label, .. }
             | OptionSpec::Toggle { label, .. }
-            | OptionSpec::AspectRatio { label, .. } => label,
+            | OptionSpec::AspectRatio { label, .. }
+            | OptionSpec::CropRect { label, .. } => label,
         }
     }
 }
@@ -203,6 +212,14 @@ pub enum OptionValue {
         ratio: String,
         mode: AspectMode,
     },
+    /// Crop rectangle as fractions of the frame for [`OptionSpec::CropRect`].
+    /// (x, y, width, height), each 0.0-1.0. Default is full frame (0,0,1,1).
+    Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
 }
 
 /// All option values for a job, keyed by option id.
@@ -216,6 +233,8 @@ pub trait OptionsExt {
     fn flag(&self, id: &str, default: bool) -> bool;
     fn time_range(&self, id: &str) -> Option<(String, String)>;
     fn aspect(&self, id: &str) -> Option<(String, AspectMode)>;
+    /// Crop rectangle as (x, y, w, h) fractions; None if unset (full frame).
+    fn rect(&self, id: &str) -> Option<(f64, f64, f64, f64)>;
 }
 
 impl OptionsExt for Options {
@@ -253,6 +272,13 @@ impl OptionsExt for Options {
             _ => None,
         }
     }
+
+    fn rect(&self, id: &str) -> Option<(f64, f64, f64, f64)> {
+        match self.get(id) {
+            Some(OptionValue::Rect { x, y, w, h }) => Some((*x, *y, *w, *h)),
+            _ => None,
+        }
+    }
 }
 
 /// Returns the spec default for an option id, if the tool defines one.
@@ -277,6 +303,12 @@ pub fn option_default(tool: &Tool, id: &str) -> Option<OptionValue> {
             } => OptionValue::Aspect {
                 ratio: (*default_ratio).to_string(),
                 mode: *default_mode,
+            },
+            OptionSpec::CropRect { .. } => OptionValue::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
             },
         });
     }

@@ -422,7 +422,10 @@ impl AppView {
                         }
                         for spec in tool.options {
                             if !ordered.iter().any(|(s, _)| s.id() == spec.id())
-                                && !matches!(spec, OptionSpec::TextRange { .. })
+                                && !matches!(
+                                    spec,
+                                    OptionSpec::TextRange { .. } | OptionSpec::CropRect { .. }
+                                )
                             {
                                 ordered.push((spec, None));
                             }
@@ -747,6 +750,9 @@ impl AppView {
                                 }
                                 scroll = scroll.child(block);
                             }
+                            // CropRect is manipulated via drag handles in the
+                            // editor workspace overlay, never rendered here.
+                            OptionSpec::CropRect { .. } => {}
                         }
                     }
                 }

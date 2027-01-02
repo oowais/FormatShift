@@ -48,6 +48,15 @@ pub(crate) enum TrimEdge {
     To,
 }
 
+/// Phase C2: which crop corner handle is being dragged on the poster frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CropCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 struct AppView {
     model: AppModel,
     /// UI-only palette state (issue #20 item 3); persistence lands with

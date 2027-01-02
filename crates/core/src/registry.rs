@@ -157,6 +157,12 @@ const VIDEO_EDITOR_OPTIONS: &[OptionSpec] = &[
         default: "same",
         hint: None,
     },
+    // Phase C2: free-form crop rectangle, manipulated via drag handles
+    // in the editor workspace overlay. Not rendered in the detail panel.
+    OptionSpec::CropRect {
+        id: "crop_rect",
+        label: "Crop area",
+    },
 ];
 
 const AUDIO_CROPPER_OPTIONS: &[OptionSpec] = &[

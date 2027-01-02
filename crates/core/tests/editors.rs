@@ -34,6 +34,10 @@ fn aspect(ratio: &str, mode: AspectMode) -> OptionValue {
     }
 }
 
+fn rect(x: f64, y: f64, w: f64, h: f64) -> OptionValue {
+    OptionValue::Rect { x, y, w, h }
+}
+
 fn info() -> StreamInfo {
     StreamInfo {
         streams: vec![
@@ -147,6 +151,73 @@ fn video_editor_aspect_blur_uses_filter_complex() {
     // Regression: the blurred-aspect mode must not silently drop audio.
     assert_pair(&args, "-map", "0:a?");
     assert_pair(&args, "-c:a", "aac");
+}
+
+#[test]
+fn video_editor_crop_rect_applies_crop_filter() {
+    // Manual crop rect: center half of the frame.
+    let options = opts(&[("crop_rect", rect(0.25, 0.25, 0.5, 0.5))]);
+    let args =
+        build_video_editor_args(Path::new("in.mp4"), Path::new("out.mp4"), &options, &info())
+            .unwrap();
+    assert_pair(&args, "-vf", "crop=iw*0.5:ih*0.5:iw*0.25:ih*0.25");
+    assert_pair(&args, "-map", "0:v:0");
+    assert_pair(&args, "-map", "0:a?");
+}
+
+#[test]
+fn video_editor_crop_rect_full_frame_is_noop() {
+    // Full-frame rect (the default) must not add a crop filter.
+    let options = opts(&[("crop_rect", rect(0.0, 0.0, 1.0, 1.0))]);
+    let args =
+        build_video_editor_args(Path::new("in.mp4"), Path::new("out.mp4"), &options, &info())
+            .unwrap();
+    assert!(
+        !args.windows(2).any(|w| w[0] == "-vf"),
+        "no -vf expected for full-frame crop rect, got {args:?}"
+    );
+}
+
+#[test]
+fn video_editor_crop_rect_overrides_aspect() {
+    // When both are set, the manual crop rect wins over aspect-ratio crop.
+    let options = opts(&[
+        ("crop_rect", rect(0.1, 0.1, 0.8, 0.8)),
+        ("aspect", aspect("16:9", AspectMode::Crop)),
+    ]);
+    let args =
+        build_video_editor_args(Path::new("in.mp4"), Path::new("out.mp4"), &options, &info())
+            .unwrap();
+    assert_pair(&args, "-vf", "crop=iw*0.8:ih*0.8:iw*0.1:ih*0.1");
+    // The aspect-ratio crop filter must NOT be present.
+    assert!(
+        !args.iter().any(|a| a == "crop=128:72"),
+        "aspect crop should be skipped, got {args:?}"
+    );
+}
+
+#[test]
+fn video_editor_crop_rect_composes_with_resolution() {
+    // Crop rect + resolution cap: scale is appended to the crop filter.
+    // Use a tall input (2160px) so the 720p cap actually triggers a scale.
+    let options = opts(&[
+        ("crop_rect", rect(0.0, 0.0, 0.5, 0.5)),
+        ("resolution", OptionValue::Choice("720p".to_string())),
+    ]);
+    let tall_info = StreamInfo {
+        streams: info().streams.clone(),
+        width: 128,
+        height: 2160,
+        duration: 1.0,
+    };
+    let args = build_video_editor_args(
+        Path::new("in.mp4"),
+        Path::new("out.mp4"),
+        &options,
+        &tall_info,
+    )
+    .unwrap();
+    assert_pair(&args, "-vf", "crop=iw*0.5:ih*0.5:iw*0:ih*0,scale=-2:720");
 }
 
 #[test]

@@ -88,6 +88,10 @@ impl AppView {
             return;
         };
         let tool_id = tool.id;
+        // Reset zoom when a new file is staged.
+        if self.preview_loaded_for.as_deref() != Some(&input) {
+            self.media_zoom = 1.0;
+        }
         if tool_id == "image-resizer" {
             // Rendered directly from the file by the img element.
             self.preview_loaded_for = Some(input);
@@ -487,22 +491,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let loaded = self.preview_loaded_for.as_deref() == Some(input);
-        let frame = |child: gpui_kit::AnyElement| {
-            div()
-                .id("workspace-preview")
-                .flex_1()
-                .w_full()
-                .rounded_lg()
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.border)
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(child)
-                .into_any_element()
-        };
+
         match tool_id {
             "image-resizer" => {
                 // Phase C2b: before/after compare slider when the "after"
@@ -511,7 +500,7 @@ impl AppView {
                     && self.resize_preview.is_some();
                 if preview_ready {
                     if let Some(after) = self.resize_preview.clone() {
-                        return frame(self.compare_slider(input, &after, t, cx));
+                        return self.media_frame(self.compare_slider(input, &after, t, cx), t, cx);
                     }
                 }
                 let mut content = div().relative().size_full().child(
@@ -534,7 +523,7 @@ impl AppView {
                             .child("Updating preview…"),
                     );
                 }
-                frame(content.into_any_element())
+                self.media_frame(content.into_any_element(), t, cx)
             }
             "video-editor" => {
                 if loaded {
@@ -549,7 +538,7 @@ impl AppView {
                             16.0 / 9.0
                         };
                         let (rx, ry, rw, rh) = self.crop_fractions("video-editor");
-                        return frame(
+                        return self.media_frame(
                             div()
                                 .relative()
                                 .aspect_ratio(aspect)
@@ -563,10 +552,12 @@ impl AppView {
                                 )
                                 .child(self.crop_overlay("video-editor", (rx, ry, rw, rh), t, cx))
                                 .into_any_element(),
+                            t,
+                            cx,
                         );
                     }
                 }
-                frame(self.preview_status_text(t))
+                self.media_frame(self.preview_status_text(t), t, cx)
             }
             "audio-cropper" => {
                 if loaded && !self.waveform_peaks.is_empty() {
@@ -596,12 +587,112 @@ impl AppView {
                         .h_full()
                         .child(bars)
                         .child(self.trim_overlay("audio-cropper", from, to, t, cx));
-                    return frame(timeline.into_any_element());
+                    return self.media_frame(timeline.into_any_element(), t, cx);
                 }
-                frame(self.preview_status_text(t))
+                self.media_frame(self.preview_status_text(t), t, cx)
             }
-            _ => frame(self.preview_status_text(t)),
+            _ => self.media_frame(self.preview_status_text(t), t, cx),
         }
+    }
+
+    /// Floating zoom controls for the media viewer — bottom-right overlay
+    /// with zoom-out, percentage (click to reset to fit), and zoom-in.
+    fn zoom_controls(&self, t: ThemeTokens, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let zoom = self.media_zoom;
+        let btn = |id: &'static str, label: &'static str, delta: f32| {
+            div()
+                .id(id)
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .text_color(t.text_muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let z = (this.media_zoom * delta).clamp(0.25, 8.0);
+                    this.media_zoom = if (z - 1.0).abs() < 0.01 { 1.0 } else { z };
+                    cx.notify();
+                }))
+        };
+        div()
+            .absolute()
+            .bottom(px(8.))
+            .right(px(8.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_lg()
+            .bg(t.scrim)
+            .border_1()
+            .border_color(t.border)
+            .child(btn("zoom-out", "−", 1.0 / 1.25))
+            .child(
+                div()
+                    .id("zoom-reset")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text))
+                    .child(if (zoom - 1.0).abs() < 0.01 {
+                        "Fit".to_string()
+                    } else {
+                        format!("{:.0}%", zoom * 100.0)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.media_zoom = 1.0;
+                        cx.notify();
+                    })),
+            )
+            .child(btn("zoom-in", "+", 1.25))
+            .into_any_element()
+    }
+
+    /// Media frame: wraps editor preview content in a scroll + zoom
+    /// container. At zoom = 1.0 the content fits the viewport; above 1.0
+    /// scrollbars appear; below 1.0 it shrinks. Zoom controls float in
+    /// the bottom-right corner.
+    fn media_frame(
+        &self,
+        child: gpui_kit::AnyElement,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let zoom = self.media_zoom;
+        div()
+            .id("workspace-preview")
+            .flex_1()
+            .w_full()
+            .rounded_lg()
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .relative()
+            .child(
+                div()
+                    .id("workspace-media-scroll")
+                    .size_full()
+                    .overflow_scroll()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(gpui_kit::relative(zoom))
+                            .h(gpui_kit::relative(zoom))
+                            .child(child),
+                    ),
+            )
+            .child(self.zoom_controls(t, cx))
+            .into_any_element()
     }
 
     /// Phase C2b: before/after compare slider for the image resizer.
@@ -659,6 +750,10 @@ impl AppView {
                     .size_full(),
             )
             // Top layer: the original, clipped to the left of the divider.
+            // The before img sits inside a size-matcher div (same dims as
+            // the outer container) so it is in normal flow — an absolutely
+            // positioned Img conflicts with its auto aspect_ratio and
+            // renders at intrinsic size instead of being contained.
             .child(
                 div()
                     .absolute()
@@ -668,13 +763,17 @@ impl AppView {
                     .w(gpui_kit::relative(divider))
                     .overflow_hidden()
                     .child(
-                        gpui_kit::img(before)
+                        div()
                             .absolute()
                             .left(px(0.))
                             .top(px(0.))
                             .bottom(px(0.))
                             .w(gpui_kit::relative(inv))
-                            .object_fit(gpui_kit::ObjectFit::Contain),
+                            .child(
+                                gpui_kit::img(before)
+                                    .object_fit(gpui_kit::ObjectFit::Contain)
+                                    .size_full(),
+                            ),
                     ),
             )
             // Divider line.

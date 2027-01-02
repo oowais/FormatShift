@@ -136,6 +136,10 @@ struct AppView {
     resize_preview_generation: u64,
     /// Phase C2b: before/after compare slider divider position (0.0-1.0).
     compare_divider: f32,
+    /// Media viewer zoom factor (1.0 = fit to view). Values > 1.0 zoom in,
+    /// < 1.0 zoom out. Applied as a relative size multiplier on the media
+    /// container inside a scroll view.
+    media_zoom: f32,
 }
 
 impl Render for AppView {
@@ -262,6 +266,7 @@ impl AppView {
             resize_preview_loading: false,
             resize_preview_generation: 0,
             compare_divider: 0.5,
+            media_zoom: 1.0,
             engine,
             engine_events,
         }

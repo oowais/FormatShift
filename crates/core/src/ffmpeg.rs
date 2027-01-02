@@ -35,6 +35,68 @@ pub fn hidden_command(program: &Path) -> Command {
     cmd
 }
 
+/// Extract a single poster frame as a scaled-down PNG for the editor
+/// workspace preview (phase B). Tries one second in (skips fade-in
+/// black), falling back to the first frame for very short inputs.
+pub fn poster_frame(bin: &FfmpegBin, input: &Path, out: &Path, at_secs: f64) -> Result<()> {
+    for seek in [at_secs, 0.0] {
+        let output = hidden_command(&bin.ffmpeg)
+            .args(["-y", "-v", "error", "-ss", &format!("{seek:.3}"), "-i"])
+            .arg(input)
+            .args(["-frames:v", "1", "-vf", "scale=960:-2"])
+            .arg(out)
+            .output()?;
+        if output.status.success() && out.is_file() {
+            return Ok(());
+        }
+    }
+    Err(Error::ProbeFailed(format!(
+        "could not extract a poster frame from {}",
+        input.display()
+    )))
+}
+
+/// Normalized audio peak buckets (0.0–1.0) for waveform rendering.
+/// Decodes to mono 4 kHz f32le on stdout — bounded to one hour so memory
+/// stays reasonable (~57 MB worst case) — then buckets by max absolute
+/// sample and normalizes against the loudest bucket.
+pub fn audio_peaks(bin: &FfmpegBin, input: &Path, buckets: usize) -> Result<Vec<f32>> {
+    if buckets == 0 {
+        return Ok(Vec::new());
+    }
+    let output = hidden_command(&bin.ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(input)
+        .args(["-ac", "1", "-ar", "4000", "-t", "3600", "-f", "f32le", "-"])
+        .output()?;
+    if !output.status.success() {
+        return Err(Error::FfmpegFailed(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    let pcm = output.stdout;
+    let samples = pcm.len() / 4;
+    if samples == 0 {
+        return Ok(vec![0.0; buckets]);
+    }
+    let per_bucket = (samples / buckets).max(1);
+    let mut peaks = vec![0f32; buckets];
+    for (i, chunk) in pcm.as_chunks::<4>().0.iter().enumerate() {
+        let sample = f32::from_le_bytes(*chunk).abs();
+        let bucket = (i / per_bucket).min(buckets - 1);
+        if sample > peaks[bucket] {
+            peaks[bucket] = sample;
+        }
+    }
+    let loudest = peaks.iter().copied().fold(0f32, f32::max);
+    if loudest > 0.0 {
+        for peak in &mut peaks {
+            *peak /= loudest;
+        }
+    }
+    Ok(peaks)
+}
+
 #[derive(Debug, Clone)]
 pub struct FfmpegBin {
     pub ffmpeg: PathBuf,
@@ -311,5 +373,84 @@ mod tests {
         assert_eq!(progress_fraction(2_000_000.0, 1.0), 1.0); // clamped
         assert_eq!(progress_fraction(0.0, 2.0), 0.0);
         assert_eq!(progress_fraction(500_000.0, 0.0), 0.0); // unknown duration
+    }
+
+    /// Phase B: poster frame extraction against a real runtime (skipped
+    /// when none is available). Generates a tiny test video first.
+    #[test]
+    fn poster_frame_extracts_png() {
+        let Ok(rt) = crate::runtime::resolve_any() else {
+            eprintln!("skipping: no FFmpeg runtime available");
+            return;
+        };
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-poster-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("in.mp4");
+        let poster = dir.join("poster.png");
+
+        // 2-second test pattern video.
+        let status = hidden_command(&rt.bin.ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=320x240:rate=10",
+            ])
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(&video)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "test video generation failed");
+
+        poster_frame(&rt.bin, &video, &poster, 1.0).expect("poster frame");
+        let bytes = std::fs::read(&poster).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "poster must be a PNG");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Phase B: waveform peaks against a real runtime (skipped when none
+    /// is available). A sine wave must produce non-zero normalized peaks.
+    #[test]
+    fn audio_peaks_normalizes_buckets() {
+        let Ok(rt) = crate::runtime::resolve_any() else {
+            eprintln!("skipping: no FFmpeg runtime available");
+            return;
+        };
+        let dir =
+            std::env::temp_dir().join(format!("formatshift-test-peaks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("tone.wav");
+
+        let status = hidden_command(&rt.bin.ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+            ])
+            .arg(&audio)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "test tone generation failed");
+
+        let peaks = audio_peaks(&rt.bin, &audio, 32).expect("peaks");
+        assert_eq!(peaks.len(), 32);
+        assert!(
+            peaks.iter().all(|p| (0.0..=1.0).contains(p)),
+            "normalized: {peaks:?}"
+        );
+        assert!(peaks.iter().any(|p| *p > 0.5), "sine must peak: {peaks:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

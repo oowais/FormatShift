@@ -94,6 +94,16 @@ struct AppView {
     convert_focus: FocusHandle,
     grid_cursor: Option<usize>,
     grid_focused: bool,
+    /// Phase B: editor media previews. `preview_poster` is a generated
+    /// temp PNG for the staged video; `waveform_peaks` are normalized
+    /// audio peaks. `preview_loaded_for` guards reloads per staged file —
+    /// render only shows data whose loaded_for matches the current
+    /// staging, so stale previews never display.
+    preview_poster: Option<std::path::PathBuf>,
+    waveform_peaks: Vec<f32>,
+    preview_loaded_for: Option<std::path::PathBuf>,
+    preview_loading: bool,
+    preview_generation: u64,
 }
 
 impl Render for AppView {
@@ -206,6 +216,11 @@ impl AppView {
             convert_focus,
             grid_cursor: None,
             grid_focused: false,
+            preview_poster: None,
+            waveform_peaks: Vec::new(),
+            preview_loaded_for: None,
+            preview_loading: false,
+            preview_generation: 0,
             engine,
             engine_events,
         }

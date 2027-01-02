@@ -40,6 +40,8 @@ impl AppView {
                 };
                 let _ = this.update(cx, |view, cx| {
                     view.model.set_input_files(paths);
+                    // Phase B: kick off editor media previews off-thread.
+                    view.load_editor_preview(cx);
                     cx.notify();
                 });
             }
@@ -115,6 +117,8 @@ impl AppView {
             ));
         } else {
             self.model.set_input_files(files);
+            // Phase B: kick off editor media previews off-thread.
+            self.load_editor_preview(cx);
         }
         cx.notify();
     }

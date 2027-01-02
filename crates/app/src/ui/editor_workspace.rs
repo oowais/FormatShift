@@ -6,15 +6,94 @@
 //! inputs. The right inspector keeps the file card and grouped options.
 
 use crate::ui::theme;
+use crate::ui::theme::ThemeTokens;
 use crate::AppView;
 use formatshift_core::types::ToolKind;
 use gpui_kit::component::input::Input;
 use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
+/// Phase B preview payloads from the background loader.
+enum PreviewData {
+    Poster(std::path::PathBuf),
+    Wave(Vec<f32>),
+}
+
 impl AppView {
     /// True for tools that get the dedicated workspace center pane.
     pub(crate) fn is_editor_tool(tool: &formatshift_core::types::Tool) -> bool {
         matches!(tool.kind, ToolKind::Editor)
+    }
+
+    /// Kick off background preview generation for the staged file.
+    /// Called from the staging hooks (picker + drop), never from render —
+    /// render only displays data whose `preview_loaded_for` matches the
+    /// current staging, so stale results never show.
+    pub(crate) fn load_editor_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(tool) = self.model.selected_tool() else {
+            return;
+        };
+        if !Self::is_editor_tool(tool) {
+            return;
+        }
+        let Some(input) = self.model.input_files().first().cloned() else {
+            return;
+        };
+        let tool_id = tool.id;
+        if tool_id == "image-resizer" {
+            // Rendered directly from the file by the img element.
+            self.preview_loaded_for = Some(input);
+            return;
+        }
+        self.preview_generation += 1;
+        let generation = self.preview_generation;
+        self.preview_loaded_for = Some(input.clone());
+        self.preview_poster = None;
+        self.waveform_peaks = Vec::new();
+        self.preview_loading = true;
+        cx.spawn(async move |this, cx| {
+            let data = cx
+                .background_executor()
+                .spawn(async move {
+                    let rt = formatshift_core::runtime::resolve_any().ok()?;
+                    match tool_id {
+                        "video-editor" => {
+                            let out = std::env::temp_dir().join(format!(
+                                "formatshift-poster-{}-{generation}.png",
+                                std::process::id()
+                            ));
+                            formatshift_core::ffmpeg::poster_frame(&rt.bin, &input, &out, 1.0)
+                                .ok()?;
+                            Some(PreviewData::Poster(out))
+                        }
+                        "audio-cropper" => {
+                            let peaks =
+                                formatshift_core::ffmpeg::audio_peaks(&rt.bin, &input, 240).ok()?;
+                            Some(PreviewData::Wave(peaks))
+                        }
+                        _ => None,
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                // A newer load superseded this one — drop the result.
+                if view.preview_generation != generation {
+                    return;
+                }
+                view.preview_loading = false;
+                match data {
+                    Some(PreviewData::Poster(path)) => {
+                        if let Some(old) = view.preview_poster.take() {
+                            let _ = std::fs::remove_file(old);
+                        }
+                        view.preview_poster = Some(path);
+                    }
+                    Some(PreviewData::Wave(peaks)) => view.waveform_peaks = peaks,
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn render_editor_workspace(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -167,40 +246,9 @@ impl AppView {
                 )
                 .into_any_element()
         } else {
-            div()
-                .id("workspace-file-card")
-                .flex_1()
-                .w_full()
-                .rounded_lg()
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.border)
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(file_name.clone().unwrap_or_default()),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(t.text_muted)
-                        .child(file_size.clone().unwrap_or_default()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.text_muted)
-                        .child("Drop another file or click to replace"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.pick_input_files(cx)))
-                .cursor_pointer()
-                .into_any_element()
+            let input = files.first().cloned().unwrap_or_default();
+            let tool_id = tool.map(|t| t.id).unwrap_or("");
+            self.render_staged_preview(tool_id, &input, t)
         };
         let surface = div()
             .flex_1()
@@ -290,5 +338,92 @@ impl AppView {
             .child(top_bar)
             .child(surface)
             .child(bottom_bar)
+    }
+
+    /// Phase B: the staged-file preview surface. Images render straight
+    /// from the file via the img element; video posters and audio
+    /// waveforms come from the background loader and only display once
+    /// `preview_loaded_for` matches the staged input.
+    fn render_staged_preview(
+        &self,
+        tool_id: &str,
+        input: &std::path::Path,
+        t: ThemeTokens,
+    ) -> gpui_kit::AnyElement {
+        let loaded = self.preview_loaded_for.as_deref() == Some(input);
+        let frame = |child: gpui_kit::AnyElement| {
+            div()
+                .id("workspace-preview")
+                .flex_1()
+                .w_full()
+                .rounded_lg()
+                .bg(t.surface)
+                .border_1()
+                .border_color(t.border)
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(child)
+                .into_any_element()
+        };
+        match tool_id {
+            "image-resizer" => frame(
+                gpui_kit::img(input)
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+                    .size_full()
+                    .into_any_element(),
+            ),
+            "video-editor" => {
+                if loaded {
+                    if let Some(poster) = &self.preview_poster {
+                        return frame(
+                            gpui_kit::img(poster.as_path())
+                                .object_fit(gpui_kit::ObjectFit::Contain)
+                                .size_full()
+                                .into_any_element(),
+                        );
+                    }
+                }
+                frame(self.preview_status_text(t))
+            }
+            "audio-cropper" => {
+                if loaded && !self.waveform_peaks.is_empty() {
+                    let mut bars = div()
+                        .id("workspace-waveform")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .w_full()
+                        .h_full()
+                        .p_4();
+                    for peak in &self.waveform_peaks {
+                        bars = bars.child(
+                            div()
+                                .flex_1()
+                                .h(gpui_kit::relative(peak.max(0.02)))
+                                .rounded_sm()
+                                .bg(t.primary),
+                        );
+                    }
+                    return frame(bars.into_any_element());
+                }
+                frame(self.preview_status_text(t))
+            }
+            _ => frame(self.preview_status_text(t)),
+        }
+    }
+
+    fn preview_status_text(&self, t: ThemeTokens) -> gpui_kit::AnyElement {
+        let text = if self.preview_loading {
+            "Loading preview…"
+        } else {
+            "Preview unavailable for this file"
+        };
+        div()
+            .text_sm()
+            .text_color(t.text_muted)
+            .child(text)
+            .into_any_element()
     }
 }

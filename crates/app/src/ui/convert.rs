@@ -6,6 +6,7 @@
 use crate::AppView;
 use formatshift_appmodel::{required_runtimes, RuntimeKind, RuntimeStatus};
 use formatshift_core::runtime::{required_caps_for_job, resolve_with_caps};
+use formatshift_core::types::OptionsExt;
 use formatshift_core::Error;
 use gpui_kit::Context;
 use std::time::Duration;
@@ -159,7 +160,15 @@ impl AppView {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_lowercase();
-            let output_ext = if tool.output_format == "same" {
+            // Mirror the engine's output-extension resolution (phase D:
+            // the audio cropper's Save-as option overrides it) so the
+            // capability gate checks the encoder the job will actually use.
+            let output_ext = if tool.id == "audio-cropper" {
+                match options.choice("format", "same").as_str() {
+                    "same" => input_ext.clone(),
+                    other => other.to_string(),
+                }
+            } else if tool.output_format == "same" {
                 input_ext.clone()
             } else {
                 tool.output_format.to_string()

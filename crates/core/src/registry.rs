@@ -142,6 +142,21 @@ const VIDEO_EDITOR_OPTIONS: &[OptionSpec] = &[
         default_ratio: "original",
         default_mode: AspectMode::Crop,
     },
+    // Phase D: quality and resolution pills (reference layout).
+    OptionSpec::Segmented {
+        id: "quality",
+        label: "Quality",
+        choices: &[("high", "High"), ("small", "Small file")],
+        default: "high",
+        hint: None,
+    },
+    OptionSpec::Segmented {
+        id: "resolution",
+        label: "Resolution",
+        choices: &[("same", "Same"), ("1080p", "1080p"), ("720p", "720p")],
+        default: "same",
+        hint: None,
+    },
 ];
 
 const AUDIO_CROPPER_OPTIONS: &[OptionSpec] = &[
@@ -158,6 +173,20 @@ const AUDIO_CROPPER_OPTIONS: &[OptionSpec] = &[
         id: "fade_out",
         label: "Soft fade-out",
         default: false,
+    },
+    // Phase D: Save-as format pills; the output extension (and therefore
+    // the encoder) follows this choice, "same" keeps the input format.
+    OptionSpec::Segmented {
+        id: "format",
+        label: "Save as",
+        choices: &[
+            ("same", "Same type"),
+            ("mp3", "MP3"),
+            ("wav", "WAV"),
+            ("m4a", "M4A"),
+        ],
+        default: "same",
+        hint: None,
     },
 ];
 

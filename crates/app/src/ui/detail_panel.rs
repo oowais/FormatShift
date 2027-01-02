@@ -870,8 +870,13 @@ impl AppView {
 /// Options not listed render after the sections without a header.
 fn editor_sections(tool_id: &str) -> &'static [(&'static str, &'static [&'static str])] {
     match tool_id {
-        "video-editor" => &[("Shape", &["aspect"]), ("Sound", &["mute"])],
-        "audio-cropper" => &[("Fade", &["fade_in", "fade_out"])],
+        "video-editor" => &[
+            ("Shape", &["aspect"]),
+            ("Sound", &["mute"]),
+            ("Quality", &["quality"]),
+            ("Resolution", &["resolution"]),
+        ],
+        "audio-cropper" => &[("Fade", &["fade_in", "fade_out"]), ("Save as", &["format"])],
         "image-resizer" => &[
             ("Size", &["scale", "width", "height", "keep_aspect"]),
             ("Shape", &["aspect"]),

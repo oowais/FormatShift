@@ -41,6 +41,15 @@ pub fn build_video_editor_args(
         }
     }
 
+    // Phase D: resolution cap — shrink-only scale composed into the
+    // video filter chain (never upscales).
+    let scale_vf = match options.choice("resolution", "same").as_str() {
+        "1080p" => resolution_scale(info.height, 1080),
+        "720p" => resolution_scale(info.height, 720),
+        _ => None,
+    };
+    let mut vf_used = false;
+
     // Aspect ratio.
     let mut filtered_video = false;
     if let Some((ratio, mode)) = options.aspect("aspect") {
@@ -54,28 +63,48 @@ pub fn build_video_editor_args(
             match mode {
                 AspectMode::Blur => {
                     let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
+                    let tail = match &scale_vf {
+                        Some(scale) => {
+                            format!("overlay=(W-w)/2:(H-h)/2:eval=frame[vpre];[vpre]{scale}[v]")
+                        }
+                        None => "overlay=(W-w)/2:(H-h)/2:eval=frame[v]".to_string(),
+                    };
                     let graph = format!(
                         "[0:v]split=2[bg][fg];\
                          [bg]scale={cw}:{ch}:force_original_aspect_ratio=increase,\
                          crop={cw}:{ch},gblur=sigma=30[bgblur];\
                          [fg]scale={cw}:{ch}:force_original_aspect_ratio=decrease[fgfit];\
-                         [bgblur][fgfit]overlay=(W-w)/2:(H-h)/2:eval=frame[v]"
+                         [bgblur][fgfit]{tail}"
                     );
                     args.extend(["-filter_complex".into(), graph]);
                     filtered_video = true;
                 }
                 AspectMode::Crop => {
                     let (cw, ch) = cover_canvas(info.width, info.height, rw, rh);
-                    args.extend(["-vf".into(), format!("crop={cw}:{ch}")]);
+                    let mut vf = format!("crop={cw}:{ch}");
+                    if let Some(scale) = &scale_vf {
+                        vf.push_str(&format!(",{scale}"));
+                    }
+                    args.extend(["-vf".into(), vf]);
+                    vf_used = true;
                 }
                 AspectMode::Bars => {
                     let (cw, ch) = fit_canvas(info.width, info.height, rw, rh);
-                    args.extend([
-                        "-vf".into(),
-                        format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black"),
-                    ]);
+                    let mut vf = format!("pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black");
+                    if let Some(scale) = &scale_vf {
+                        vf.push_str(&format!(",{scale}"));
+                    }
+                    args.extend(["-vf".into(), vf]);
+                    vf_used = true;
                 }
             }
+        }
+    }
+
+    // Resolution scale when no aspect filter consumed it.
+    if !vf_used && !filtered_video {
+        if let Some(scale) = &scale_vf {
+            args.extend(["-vf".into(), scale.clone()]);
         }
     }
 
@@ -105,13 +134,18 @@ pub fn build_video_editor_args(
         ]);
     }
 
+    // Phase D: quality pills — the default keeps the previous encoding.
+    let (preset, crf) = match options.choice("quality", "high").as_str() {
+        "small" => ("veryfast", "30"),
+        _ => ("medium", "23"),
+    };
     args.extend([
         "-c:v".into(),
         "libx264".into(),
         "-preset".into(),
-        "medium".into(),
+        preset.into(),
         "-crf".into(),
-        "23".into(),
+        crf.into(),
         "-pix_fmt".into(),
         "yuv420p".into(),
         "-movflags".into(),
@@ -144,6 +178,15 @@ fn parse_ratio(ratio: &str) -> Result<(u32, u32)> {
 
 fn even(v: u32) -> u32 {
     v.max(2) / 2 * 2
+}
+
+/// Shrink-only scale filter for the resolution cap; None when the input
+/// is already at or below the cap (never upscales).
+fn resolution_scale(input_height: u32, cap: u32) -> Option<String> {
+    if input_height == 0 || input_height <= cap {
+        return None;
+    }
+    Some(format!("scale=-2:{cap}"))
 }
 
 /// Canvas that covers the input at the target ratio (used for crop/blur).

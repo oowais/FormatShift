@@ -24,6 +24,7 @@ impl AppView {
             tool.input_formats.join(" / "),
             if multiple { "s" } else { "" }
         );
+        let accepted = tool.input_formats.to_vec();
         let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
@@ -39,8 +40,35 @@ impl AppView {
                 } else {
                     paths.into_iter().take(1).collect()
                 };
+                // The native dialog has no format filter — validate
+                // extensions here so a wrong-type file never gets staged.
+                let (valid, rejected): (Vec<_>, Vec<_>) = paths
+                    .into_iter()
+                    .partition(|p| path_has_accepted_ext(p, &accepted));
                 let _ = this.update(cx, |view, cx| {
-                    view.model.set_input_files(paths);
+                    if valid.is_empty() {
+                        let names = rejected
+                            .iter()
+                            .filter_map(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        view.picker_error(
+                            format!(
+                                "Unsupported file type: {names}. Expected: {}.",
+                                accepted.join(", ")
+                            ),
+                            cx,
+                        );
+                        return;
+                    }
+                    if !rejected.is_empty() {
+                        view.model.set_submit_error(Some(format!(
+                            "Skipped {} unsupported file(s).",
+                            rejected.len()
+                        )));
+                    }
+                    view.model.set_input_files(valid);
                     // Phase B: kick off editor media previews off-thread.
                     view.load_editor_preview(cx);
                     cx.notify();
@@ -97,27 +125,49 @@ impl AppView {
     /// drops through its internal drag-and-drop system with an
     /// `ExternalPaths` payload; the panel's drop zone receives them via
     /// `on_drop`. Folders are rejected; single-input tools keep the first
-    /// file only.
+    /// file only. Extensions are validated against the tool's accepted
+    /// formats — same gate as the file picker.
     pub(crate) fn stage_dropped_files(
         &mut self,
         paths: Vec<std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let multiple = self
-            .model
-            .selected_tool()
-            .map(|t| t.accepts_multi_input())
-            .unwrap_or(false);
-        let mut files: Vec<_> = paths.into_iter().filter(|p| p.is_file()).collect();
+        let tool = self.model.selected_tool();
+        let multiple = tool.map(|t| t.accepts_multi_input()).unwrap_or(false);
+        let accepted: Vec<&str> = tool.map(|t| t.input_formats.to_vec()).unwrap_or_default();
+        let files: Vec<_> = paths.into_iter().filter(|p| p.is_file()).collect();
+        let (valid, rejected): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|p| path_has_accepted_ext(p, &accepted));
+        let mut valid = valid;
         if !multiple {
-            files.truncate(1);
+            valid.truncate(1);
         }
-        if files.is_empty() {
-            self.model.set_submit_error(Some(
-                "No files in the drop — drop files, not folders".to_string(),
-            ));
+        if valid.is_empty() {
+            if rejected.is_empty() {
+                self.model.set_submit_error(Some(
+                    "No files in the drop — drop files, not folders".to_string(),
+                ));
+            } else {
+                let names = rejected
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.model.set_submit_error(Some(format!(
+                    "Unsupported file type: {names}. Expected: {}.",
+                    accepted.join(", ")
+                )));
+            }
         } else {
-            self.model.set_input_files(files);
+            if !rejected.is_empty() {
+                self.model.set_submit_error(Some(format!(
+                    "Skipped {} unsupported file(s).",
+                    rejected.len()
+                )));
+            }
+            self.model.set_input_files(valid);
             // Phase B: kick off editor media previews off-thread.
             self.load_editor_preview(cx);
         }
@@ -251,4 +301,15 @@ impl AppView {
         self.engine.cancel(id);
         cx.notify();
     }
+}
+
+/// True when the path's extension (lowercased, no dot) is in `accepted`.
+/// Files with no extension are rejected — every tool in the registry
+/// declares explicit input formats.
+fn path_has_accepted_ext(path: &std::path::Path, accepted: &[&str]) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_lowercase();
+    accepted.iter().any(|a| *a == ext)
 }

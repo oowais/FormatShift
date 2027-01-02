@@ -313,6 +313,90 @@ fn audio_codec_args(ext: &str) -> Vec<String> {
 // Image resizer
 // ---------------------------------------------------------------------------
 
+/// Compute the target dimensions for the image resizer from the input
+/// dimensions and options. Shared by the full pipeline and the live
+/// preview so both always agree.
+fn resize_target_dims(iw: u32, ih: u32, options: &Options) -> (u32, u32) {
+    let keep = options.flag("keep_aspect", true);
+    let width_req = options.choice("width", "").trim().parse::<u32>().ok();
+    let height_req = options.choice("height", "").trim().parse::<u32>().ok();
+    let scale = options.number("scale", 100.0) / 100.0;
+
+    match (width_req, height_req) {
+        (Some(w), Some(h)) if !keep => (w.max(1), h.max(1)),
+        (Some(w), Some(h)) => fit_within(iw, ih, w, h),
+        (Some(w), None) => {
+            let s = w as f64 / iw as f64;
+            (w.max(1), ((ih as f64 * s).round() as u32).max(1))
+        }
+        (None, Some(h)) => {
+            let s = h as f64 / ih as f64;
+            (((iw as f64 * s).round() as u32).max(1), h.max(1))
+        }
+        (None, None) => (
+            ((iw as f64 * scale).round() as u32).max(1),
+            ((ih as f64 * scale).round() as u32).max(1),
+        ),
+    }
+}
+
+/// Render a lightweight preview of the image resizer result to a PNG.
+/// Used by the before/after compare slider in the editor workspace.
+/// Caps the output at `max_dim` px on the longest side for fast
+/// iteration; skips AI upscale (too slow for live preview). The preview
+/// is visually proportional to the real output — same framing, same
+/// aspect treatment, just smaller.
+pub fn resize_preview_png(
+    input: &Path,
+    output: &Path,
+    options: &Options,
+    max_dim: u32,
+) -> Result<()> {
+    let img = convert::decode_image(input, None)?;
+    let (iw, ih) = (img.width(), img.height());
+    if iw == 0 || ih == 0 {
+        return Err(Error::Decode("input image has zero dimensions".into()));
+    }
+
+    let (tw, th) = resize_target_dims(iw, ih, options);
+
+    // Scale the target down to fit the preview cap.
+    let cap = if tw.max(th) > max_dim {
+        max_dim as f64 / tw.max(th) as f64
+    } else {
+        1.0
+    };
+    let pw = ((tw as f64 * cap).round() as u32).max(1);
+    let ph = ((th as f64 * cap).round() as u32).max(1);
+
+    // Downscale the source first when it is much larger than the
+    // preview target — Lanczos on a huge image is slow and the extra
+    // detail would be discarded anyway.
+    let src_cap = (max_dim * 2).max(pw.max(ph));
+    let working = if iw.max(ih) > src_cap {
+        let s = src_cap as f64 / iw.max(ih) as f64;
+        image::imageops::resize(
+            &img,
+            ((iw as f64 * s).round() as u32).max(1),
+            ((ih as f64 * s).round() as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        img
+    };
+
+    let mut out = image::imageops::resize(&working, pw, ph, image::imageops::FilterType::Lanczos3);
+
+    if let Some((ratio, mode)) = options.aspect("aspect") {
+        if ratio != "original" {
+            let (rw, rh) = parse_ratio(&ratio)?;
+            out = apply_aspect(&out, rw, rh, mode);
+        }
+    }
+
+    convert::encode_png(&out, output)
+}
+
 /// Run the image resizer: scale (percent or exact dimensions), aspect ratio
 /// with cropped / blurred-edges / white-bars modes. Checks cancellation
 /// between units of work. AI upscale progress is forwarded as engine
@@ -334,28 +418,7 @@ pub fn run_image_resizer(
         return Err(Error::Decode("input image has zero dimensions".into()));
     }
 
-    // Target dimensions: exact width/height win over the scale slider.
-    let keep = options.flag("keep_aspect", true);
-    let width_req = options.choice("width", "").trim().parse::<u32>().ok();
-    let height_req = options.choice("height", "").trim().parse::<u32>().ok();
-    let scale = options.number("scale", 100.0) / 100.0;
-
-    let (tw, th) = match (width_req, height_req) {
-        (Some(w), Some(h)) if !keep => (w.max(1), h.max(1)),
-        (Some(w), Some(h)) => fit_within(iw, ih, w, h),
-        (Some(w), None) => {
-            let s = w as f64 / iw as f64;
-            (w.max(1), ((ih as f64 * s).round() as u32).max(1))
-        }
-        (None, Some(h)) => {
-            let s = h as f64 / ih as f64;
-            (((iw as f64 * s).round() as u32).max(1), h.max(1))
-        }
-        (None, None) => (
-            ((iw as f64 * scale).round() as u32).max(1),
-            ((ih as f64 * scale).round() as u32).max(1),
-        ),
-    };
+    let (tw, th) = resize_target_dims(iw, ih, options);
 
     let mut out = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Lanczos3);
     check_cancel(cancel)?;

@@ -63,6 +63,10 @@ impl gpui_kit::Render for CropGhost {
     }
 }
 
+/// Phase C2b: drag payload for the before/after compare slider divider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CompareDrag;
+
 impl AppView {
     /// True for tools that get the dedicated workspace center pane.
     pub(crate) fn is_editor_tool(tool: &formatshift_core::types::Tool) -> bool {
@@ -87,6 +91,9 @@ impl AppView {
         if tool_id == "image-resizer" {
             // Rendered directly from the file by the img element.
             self.preview_loaded_for = Some(input);
+            // Phase C2b: also kick off the "after" preview for the
+            // before/after compare slider.
+            self.schedule_resize_preview(cx);
             return;
         }
         self.preview_generation += 1;
@@ -178,6 +185,65 @@ impl AppView {
                         view.preview_duration = duration;
                     }
                     None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Phase C2b: schedule a debounced regeneration of the image-resizer
+    /// "after" preview. No-op for other tools or when no file is staged.
+    /// The 400ms debounce coalesces rapid option changes (slider drags,
+    /// pill clicks) into a single background render. A generation counter
+    /// ensures only the latest result is displayed.
+    pub(crate) fn schedule_resize_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(tool) = self.model.selected_tool() else {
+            return;
+        };
+        if tool.id != "image-resizer" {
+            return;
+        }
+        let Some(input) = self.model.input_files().first().cloned() else {
+            return;
+        };
+        let options = self.model.options_for(tool);
+
+        self.resize_preview_generation += 1;
+        let generation = self.resize_preview_generation;
+        self.resize_preview_for = Some(input.clone());
+        self.resize_preview_loading = true;
+
+        cx.spawn(async move |this, cx| {
+            // Debounce: wait for the user to stop changing options.
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let out = std::env::temp_dir().join(format!(
+                "formatshift-resize-preview-{}-{generation}.png",
+                std::process::id()
+            ));
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    formatshift_core::tools::editors::resize_preview_png(
+                        &input, &out, &options, 512,
+                    )
+                    .ok()
+                    .map(|_| out)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                // A newer schedule superseded this one — drop the result.
+                if view.resize_preview_generation != generation {
+                    return;
+                }
+                view.resize_preview_loading = false;
+                if let Some(path) = result {
+                    if let Some(old) = view.resize_preview.take() {
+                        let _ = std::fs::remove_file(old);
+                    }
+                    view.resize_preview = Some(path);
                 }
                 cx.notify();
             });
@@ -438,12 +504,38 @@ impl AppView {
                 .into_any_element()
         };
         match tool_id {
-            "image-resizer" => frame(
-                gpui_kit::img(input)
-                    .object_fit(gpui_kit::ObjectFit::Contain)
-                    .size_full()
-                    .into_any_element(),
-            ),
+            "image-resizer" => {
+                // Phase C2b: before/after compare slider when the "after"
+                // preview is ready; plain image otherwise.
+                let preview_ready = self.resize_preview_for.as_deref() == Some(input)
+                    && self.resize_preview.is_some();
+                if preview_ready {
+                    if let Some(after) = self.resize_preview.clone() {
+                        return frame(self.compare_slider(input, &after, t, cx));
+                    }
+                }
+                let mut content = div().relative().size_full().child(
+                    gpui_kit::img(input)
+                        .object_fit(gpui_kit::ObjectFit::Contain)
+                        .size_full(),
+                );
+                if self.resize_preview_loading {
+                    content = content.child(
+                        div()
+                            .absolute()
+                            .bottom(px(8.))
+                            .right(px(8.))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(t.scrim)
+                            .text_xs()
+                            .text_color(t.text_muted)
+                            .child("Updating preview…"),
+                    );
+                }
+                frame(content.into_any_element())
+            }
             "video-editor" => {
                 if loaded {
                     if let Some(poster) = &self.preview_poster {
@@ -510,6 +602,118 @@ impl AppView {
             }
             _ => frame(self.preview_status_text(t)),
         }
+    }
+
+    /// Phase C2b: before/after compare slider for the image resizer.
+    /// The "after" preview is the base layer; the original is clipped to
+    /// the left of the draggable divider. Both images are contained
+    /// within the same box so they align pixel-perfectly.
+    fn compare_slider(
+        &self,
+        before: &std::path::Path,
+        after: &std::path::Path,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let divider = self.compare_divider.clamp(0.02, 0.98);
+        // The before image sits inside a clip wrapper of `divider` width;
+        // its own width is scaled by 1/divider so it matches the outer
+        // container exactly (same ObjectFit::Contain box as the after
+        // image). Avoid division by zero with the clamp above.
+        let inv = 1.0 / divider;
+        let label = |text: &str, left: bool| {
+            div()
+                .absolute()
+                .top(px(8.))
+                .when(left, |d| d.left(px(8.)))
+                .when(!left, |d| d.right(px(8.)))
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(t.scrim)
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(text.to_string())
+        };
+        div()
+            .id("workspace-compare")
+            .relative()
+            .size_full()
+            .can_drop(|payload, _, _| payload.is::<CompareDrag>())
+            .on_drag_move::<CompareDrag>(cx.listener(
+                |this, event: &gpui_kit::DragMoveEvent<CompareDrag>, _, cx| {
+                    let w = f32::from(event.bounds.size.width);
+                    if w <= 0.0 {
+                        return;
+                    }
+                    let x = f32::from(event.event.position.x - event.bounds.origin.x);
+                    this.compare_divider = (x / w).clamp(0.02, 0.98);
+                    cx.notify();
+                },
+            ))
+            // Base layer: the "after" preview.
+            .child(
+                gpui_kit::img(after)
+                    .object_fit(gpui_kit::ObjectFit::Contain)
+                    .size_full(),
+            )
+            // Top layer: the original, clipped to the left of the divider.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .w(gpui_kit::relative(divider))
+                    .overflow_hidden()
+                    .child(
+                        gpui_kit::img(before)
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(0.))
+                            .bottom(px(0.))
+                            .w(gpui_kit::relative(inv))
+                            .object_fit(gpui_kit::ObjectFit::Contain),
+                    ),
+            )
+            // Divider line.
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui_kit::relative(divider))
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .w(px(2.))
+                    .ml(px(-1.))
+                    .bg(t.primary),
+            )
+            // Draggable divider handle.
+            .child(
+                div()
+                    .id("compare-handle")
+                    .absolute()
+                    .left(gpui_kit::relative(divider))
+                    .top(gpui_kit::relative(0.5))
+                    .size(px(28.))
+                    .ml(px(-14.))
+                    .mt(px(-14.))
+                    .rounded_full()
+                    .bg(t.primary)
+                    .border_2()
+                    .border_color(t.on_primary)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_xs().text_color(t.on_primary).child("<>"))
+                    .on_drag(CompareDrag, |_c, _offset, _window, cx| {
+                        cx.new(|_| CropGhost)
+                    }),
+            )
+            .child(label("Before", true))
+            .child(label("After", false))
+            .into_any_element()
     }
 
     fn preview_status_text(&self, t: ThemeTokens) -> gpui_kit::AnyElement {

@@ -126,6 +126,16 @@ struct AppView {
     preview_width: u32,
     preview_height: u32,
     preview_filmstrip: Option<std::path::PathBuf>,
+    /// Phase C2b: live "after" preview for the image resizer compare
+    /// slider. Regenerated (debounced) when resizer options change.
+    /// `resize_preview_for` guards against stale results, same pattern
+    /// as `preview_loaded_for`.
+    resize_preview: Option<std::path::PathBuf>,
+    resize_preview_for: Option<std::path::PathBuf>,
+    resize_preview_loading: bool,
+    resize_preview_generation: u64,
+    /// Phase C2b: before/after compare slider divider position (0.0-1.0).
+    compare_divider: f32,
 }
 
 impl Render for AppView {
@@ -247,6 +257,11 @@ impl AppView {
             preview_width: 0,
             preview_height: 0,
             preview_filmstrip: None,
+            resize_preview: None,
+            resize_preview_for: None,
+            resize_preview_loading: false,
+            resize_preview_generation: 0,
+            compare_divider: 0.5,
             engine,
             engine_events,
         }

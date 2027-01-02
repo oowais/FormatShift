@@ -611,3 +611,32 @@ fn image_resizer_upscale_option_is_wired() {
         "image-resizer must expose the upscale option"
     );
 }
+
+#[test]
+fn resize_preview_png_scales_and_caps() {
+    use formatshift_core::tools::editors::resize_preview_png;
+    let ctx = shared();
+    let input = ctx.path("wide.png"); // 64x32
+
+    // Scale 50% with a generous cap: output is 32x16.
+    let out = ctx.path("preview-50.png");
+    let options = opts(&[("scale", OptionValue::Number(50.0))]);
+    resize_preview_png(&input, &out, &options, 512).expect("preview");
+    let img = image::open(&out).unwrap();
+    assert_eq!((img.width(), img.height()), (32, 16));
+
+    // Scale 400% with a tight cap: output is capped at max_dim on the
+    // longest side, preserving aspect ratio.
+    let out2 = ctx.path("preview-capped.png");
+    let options = opts(&[("scale", OptionValue::Number(400.0))]);
+    resize_preview_png(&input, &out2, &options, 100).expect("preview");
+    let img = image::open(&out2).unwrap();
+    // 400% of 64x32 = 256x128; capped to 100px longest side -> 100x50.
+    assert_eq!((img.width(), img.height()), (100, 50));
+
+    // Default options (no scale): output matches input dimensions.
+    let out3 = ctx.path("preview-default.png");
+    resize_preview_png(&input, &out3, &Options::new(), 512).expect("preview");
+    let img = image::open(&out3).unwrap();
+    assert_eq!((img.width(), img.height()), (64, 32));
+}

@@ -58,6 +58,7 @@ impl AppView {
                                     &option_id,
                                     OptionValue::Text(value),
                                 );
+                                this.schedule_resize_preview(cx);
                             }
                         })
                         .detach();
@@ -82,6 +83,7 @@ impl AppView {
                                         &option_id,
                                         OptionValue::Range { from, to },
                                     );
+                                    this.schedule_resize_preview(cx);
                                 }
                             })
                             .detach();
@@ -111,6 +113,7 @@ impl AppView {
                                     &option_id,
                                     OptionValue::Number(*value as f64),
                                 );
+                                this.schedule_resize_preview(cx);
                                 cx.notify();
                             }
                         })
@@ -508,6 +511,7 @@ impl AppView {
                                                     key,
                                                     OptionValue::Choice(value.to_string()),
                                                 );
+                                                this.schedule_resize_preview(cx);
                                                 cx.notify();
                                             })),
                                     );
@@ -540,6 +544,7 @@ impl AppView {
                                             key,
                                             OptionValue::Bool(*requested),
                                         );
+                                        this.schedule_resize_preview(view_cx);
                                         view_cx.notify();
                                     });
                                 })
@@ -693,6 +698,7 @@ impl AppView {
                                                         mode,
                                                     },
                                                 );
+                                                this.schedule_resize_preview(cx);
                                                 cx.notify();
                                             })),
                                     );
@@ -742,6 +748,7 @@ impl AppView {
                                                             mode: mode_value,
                                                         },
                                                     );
+                                                    this.schedule_resize_preview(cx);
                                                     cx.notify();
                                                 })),
                                         );

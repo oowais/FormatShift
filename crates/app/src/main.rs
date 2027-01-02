@@ -41,6 +41,13 @@ use std::sync::mpsc::Receiver;
 pub(crate) type PickerState = ComboboxState<SearchableVec<String>>;
 pub(crate) type PickerEvent = ComboboxEvent<SearchableVec<String>>;
 
+/// Phase C: which trim handle is being dragged on the workspace timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrimEdge {
+    From,
+    To,
+}
+
 struct AppView {
     model: AppModel,
     /// UI-only palette state (issue #20 item 3); persistence lands with
@@ -104,6 +111,12 @@ struct AppView {
     preview_loaded_for: Option<std::path::PathBuf>,
     preview_loading: bool,
     preview_generation: u64,
+    /// Phase C: probed media info for the staged file (top-bar readout
+    /// and trim-handle seconds conversion).
+    preview_duration: f64,
+    preview_width: u32,
+    preview_height: u32,
+    preview_filmstrip: Option<std::path::PathBuf>,
 }
 
 impl Render for AppView {
@@ -221,6 +234,10 @@ impl AppView {
             preview_loaded_for: None,
             preview_loading: false,
             preview_generation: 0,
+            preview_duration: 0.0,
+            preview_width: 0,
+            preview_height: 0,
+            preview_filmstrip: None,
             engine,
             engine_events,
         }

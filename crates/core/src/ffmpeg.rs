@@ -56,6 +56,37 @@ pub fn poster_frame(bin: &FfmpegBin, input: &Path, out: &Path, at_secs: f64) -> 
     )))
 }
 
+/// Extract a horizontal filmstrip PNG (phase C timeline): `frames`
+/// equally-spaced thumbnails tiled into one strip image.
+pub fn filmstrip_png(
+    bin: &FfmpegBin,
+    input: &Path,
+    out: &Path,
+    duration_secs: f64,
+    frames: u32,
+) -> Result<()> {
+    if duration_secs <= 0.0 || frames == 0 {
+        return Err(Error::ProbeFailed(
+            "filmstrip needs a positive duration".into(),
+        ));
+    }
+    let fps = frames as f64 / duration_secs;
+    let filter = format!("fps={fps:.6},scale=160:-2,tile={frames}x1");
+    let output = hidden_command(&bin.ffmpeg)
+        .args(["-y", "-v", "error", "-i"])
+        .arg(input)
+        .args(["-vf", &filter, "-frames:v", "1"])
+        .arg(out)
+        .output()?;
+    if output.status.success() && out.is_file() {
+        Ok(())
+    } else {
+        Err(Error::FfmpegFailed(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ))
+    }
+}
+
 /// Normalized audio peak buckets (0.0–1.0) for waveform rendering.
 /// Decodes to mono 4 kHz f32le on stdout — bounded to one hour so memory
 /// stays reasonable (~57 MB worst case) — then buckets by max absolute
@@ -410,6 +441,12 @@ mod tests {
         poster_frame(&rt.bin, &video, &poster, 1.0).expect("poster frame");
         let bytes = std::fs::read(&poster).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "poster must be a PNG");
+
+        // Phase C: filmstrip tiles thumbnails into one strip PNG.
+        let strip = dir.join("strip.png");
+        filmstrip_png(&rt.bin, &video, &strip, 2.0, 4).expect("filmstrip");
+        let bytes = std::fs::read(&strip).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "filmstrip must be a PNG");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

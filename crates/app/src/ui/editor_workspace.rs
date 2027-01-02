@@ -8,14 +8,42 @@
 use crate::ui::theme;
 use crate::ui::theme::ThemeTokens;
 use crate::AppView;
+use crate::TrimEdge;
 use formatshift_core::types::ToolKind;
 use gpui_kit::component::input::Input;
 use gpui_kit::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
-/// Phase B preview payloads from the background loader.
+/// Phase B/C preview payloads from the background loader.
 enum PreviewData {
-    Poster(std::path::PathBuf),
-    Wave(Vec<f32>),
+    Poster {
+        path: std::path::PathBuf,
+        filmstrip: Option<std::path::PathBuf>,
+        width: u32,
+        height: u32,
+        duration: f64,
+    },
+    Wave {
+        peaks: Vec<f32>,
+        duration: f64,
+    },
+}
+
+/// Phase C: drag ghost rendered while a trim handle is dragged.
+struct TrimGhost;
+
+impl gpui_kit::Render for TrimGhost {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w(px(6.))
+            .h(px(28.))
+            .rounded_full()
+            .bg(gpui_kit::rgb(0x8b5cf6))
+            .into_any_element()
+    }
 }
 
 impl AppView {
@@ -57,18 +85,46 @@ impl AppView {
                     let rt = formatshift_core::runtime::resolve_any().ok()?;
                     match tool_id {
                         "video-editor" => {
+                            let info =
+                                formatshift_core::ffmpeg::probe_streams(&rt.bin.ffprobe, &input)
+                                    .ok()?;
                             let out = std::env::temp_dir().join(format!(
                                 "formatshift-poster-{}-{generation}.png",
                                 std::process::id()
                             ));
                             formatshift_core::ffmpeg::poster_frame(&rt.bin, &input, &out, 1.0)
                                 .ok()?;
-                            Some(PreviewData::Poster(out))
+                            let strip = std::env::temp_dir().join(format!(
+                                "formatshift-strip-{}-{generation}.png",
+                                std::process::id()
+                            ));
+                            let filmstrip = formatshift_core::ffmpeg::filmstrip_png(
+                                &rt.bin,
+                                &input,
+                                &strip,
+                                info.duration,
+                                10,
+                            )
+                            .ok()
+                            .map(|_| strip);
+                            Some(PreviewData::Poster {
+                                path: out,
+                                filmstrip,
+                                width: info.width,
+                                height: info.height,
+                                duration: info.duration,
+                            })
                         }
                         "audio-cropper" => {
+                            let info =
+                                formatshift_core::ffmpeg::probe_streams(&rt.bin.ffprobe, &input)
+                                    .ok()?;
                             let peaks =
                                 formatshift_core::ffmpeg::audio_peaks(&rt.bin, &input, 240).ok()?;
-                            Some(PreviewData::Wave(peaks))
+                            Some(PreviewData::Wave {
+                                peaks,
+                                duration: info.duration,
+                            })
                         }
                         _ => None,
                     }
@@ -81,13 +137,29 @@ impl AppView {
                 }
                 view.preview_loading = false;
                 match data {
-                    Some(PreviewData::Poster(path)) => {
+                    Some(PreviewData::Poster {
+                        path,
+                        filmstrip,
+                        width,
+                        height,
+                        duration,
+                    }) => {
                         if let Some(old) = view.preview_poster.take() {
                             let _ = std::fs::remove_file(old);
                         }
+                        if let Some(old) = view.preview_filmstrip.take() {
+                            let _ = std::fs::remove_file(old);
+                        }
                         view.preview_poster = Some(path);
+                        view.preview_filmstrip = filmstrip;
+                        view.preview_width = width;
+                        view.preview_height = height;
+                        view.preview_duration = duration;
                     }
-                    Some(PreviewData::Wave(peaks)) => view.waveform_peaks = peaks,
+                    Some(PreviewData::Wave { peaks, duration }) => {
+                        view.waveform_peaks = peaks;
+                        view.preview_duration = duration;
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -156,20 +228,7 @@ impl AppView {
                         .flex_shrink_1()
                         .text_ellipsis()
                         .text_color(t.text_muted)
-                        .child(match (tool, &file_size) {
-                            (Some(tool), Some(size)) => format!(
-                                "{} · {} → .{}",
-                                size,
-                                tool.input_formats.join(", ").to_uppercase(),
-                                tool.output_format
-                            ),
-                            (Some(tool), None) => format!(
-                                "{} → .{}",
-                                tool.input_formats.join(", ").to_uppercase(),
-                                tool.output_format
-                            ),
-                            (None, _) => String::new(),
-                        }),
+                        .child(self.info_text(tool, file_size.as_deref())),
                 );
 
         // Preview surface: drop zone when empty, file card when staged.
@@ -258,7 +317,7 @@ impl AppView {
         } else {
             let input = files.first().cloned().unwrap_or_default();
             let tool_id = tool.map(|t| t.id).unwrap_or("");
-            self.render_staged_preview(tool_id, &input, t)
+            self.render_staged_preview(tool_id, &input, t, cx)
         };
         let surface = div()
             .flex_1()
@@ -272,55 +331,31 @@ impl AppView {
         // the same option entities the inspector used), scale summary for
         // the image resizer.
         let bottom_bar = match tool.map(|t| t.id) {
-            Some(id @ ("video-editor" | "audio-cropper")) => {
-                let range_id = if id == "video-editor" {
-                    "trim"
-                } else {
-                    "segment"
-                };
-                let from_key = format!("{id}/{range_id}/from");
-                let to_key = format!("{id}/{range_id}/to");
-                let from = self.option_inputs.get(&from_key);
-                let to = self.option_inputs.get(&to_key);
-                let mut bar = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .w_full()
-                    .min_w(px(0.))
-                    .px_5()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(t.border);
-                if let (Some(from), Some(to)) = (from, to) {
-                    bar = bar
-                        .child(div().text_xs().text_color(t.text_muted).child("From"))
-                        .child(
-                            div()
-                                .w(px(120.))
-                                .flex_shrink_0()
-                                .child(Input::new(from).border_color(t.border)),
-                        )
-                        .child(div().text_xs().text_color(t.text_muted).child("To"))
-                        .child(
-                            div()
-                                .w(px(120.))
-                                .flex_shrink_0()
-                                .child(Input::new(to).border_color(t.border)),
-                        )
-                        .child(div().flex_1().min_w(px(0.)))
-                        .child(
-                            div()
-                                .text_xs()
-                                .min_w(px(0.))
-                                .flex_shrink_1()
-                                .text_ellipsis()
-                                .text_color(t.text_muted)
-                                .child("empty = whole file"),
-                        );
+            Some("video-editor") => {
+                let mut col = div().flex().flex_col().w_full().min_w(px(0.));
+                // Phase C: filmstrip timeline with draggable trim handles.
+                if let Some(strip) = self.preview_filmstrip.clone() {
+                    let (from, to) = self.trim_fractions("video-editor");
+                    col = col.child(
+                        div()
+                            .id("workspace-timeline")
+                            .relative()
+                            .w_full()
+                            .h(px(72.))
+                            .border_t_1()
+                            .border_color(t.border)
+                            .child(
+                                gpui_kit::img(strip.as_path())
+                                    .object_fit(gpui_kit::ObjectFit::Fill)
+                                    .size_full(),
+                            )
+                            .child(self.trim_overlay("video-editor", from, to, t, cx)),
+                    );
                 }
-                bar.into_any_element()
+                col.child(self.trim_inputs_bar("video-editor", t))
+                    .into_any_element()
             }
+            Some("audio-cropper") => self.trim_inputs_bar("audio-cropper", t),
             Some("image-resizer") => {
                 let options = tool.map(|t| self.model.options_for(t));
                 let scale = options
@@ -366,6 +401,7 @@ impl AppView {
         tool_id: &str,
         input: &std::path::Path,
         t: ThemeTokens,
+        cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let loaded = self.preview_loaded_for.as_deref() == Some(input);
         let frame = |child: gpui_kit::AnyElement| {
@@ -406,6 +442,7 @@ impl AppView {
             }
             "audio-cropper" => {
                 if loaded && !self.waveform_peaks.is_empty() {
+                    let (from, to) = self.trim_fractions("audio-cropper");
                     let mut bars = div()
                         .id("workspace-waveform")
                         .flex()
@@ -423,7 +460,15 @@ impl AppView {
                                 .bg(t.primary),
                         );
                     }
-                    return frame(bars.into_any_element());
+                    // Phase C: trim handles overlay the waveform.
+                    let timeline = div()
+                        .id("workspace-timeline")
+                        .relative()
+                        .w_full()
+                        .h_full()
+                        .child(bars)
+                        .child(self.trim_overlay("audio-cropper", from, to, t, cx));
+                    return frame(timeline.into_any_element());
                 }
                 frame(self.preview_status_text(t))
             }
@@ -442,5 +487,232 @@ impl AppView {
             .text_color(t.text_muted)
             .child(text)
             .into_any_element()
+    }
+
+    /// Phase C: top-bar readout — probed dimensions and duration first,
+    /// then file size and the format summary.
+    fn info_text(
+        &self,
+        tool: Option<&formatshift_core::types::Tool>,
+        size: Option<&str>,
+    ) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.preview_width > 0 && self.preview_height > 0 {
+            parts.push(format!("{}×{}", self.preview_width, self.preview_height));
+        }
+        if self.preview_duration > 0.0 {
+            let total = self.preview_duration.round() as u64;
+            parts.push(format!("{}:{:02}", total / 60, total % 60));
+        }
+        if let Some(size) = size {
+            parts.push(size.to_string());
+        }
+        if let Some(tool) = tool {
+            parts.push(format!(
+                "{} → .{}",
+                tool.input_formats.join(", ").to_uppercase(),
+                tool.output_format
+            ));
+        }
+        parts.join(" · ")
+    }
+
+    /// Phase C: current trim fractions (0..1) read from the range option.
+    fn trim_fractions(&self, tool_id: &str) -> (f32, f32) {
+        let duration = self.preview_duration;
+        if duration <= 0.0 {
+            return (0.0, 1.0);
+        }
+        let range_id = if tool_id == "video-editor" {
+            "trim"
+        } else {
+            "segment"
+        };
+        let Some(tool) = self.model.selected_tool() else {
+            return (0.0, 1.0);
+        };
+        let options = self.model.options_for(tool);
+        let (from_s, to_s) = match options.get(range_id) {
+            Some(formatshift_core::types::OptionValue::Range { from, to }) => {
+                (from.as_str(), to.as_str())
+            }
+            _ => ("", ""),
+        };
+        let from = from_s.trim().parse::<f64>().unwrap_or(0.0);
+        let to = to_s.trim().parse::<f64>().unwrap_or(duration);
+        (
+            (from / duration).clamp(0.0, 1.0) as f32,
+            (to / duration).clamp(0.0, 1.0) as f32,
+        )
+    }
+
+    /// Phase C: write a trim-handle drag position into the range option
+    /// (plain seconds, which the FFmpeg builders pass through).
+    fn apply_trim_drag(
+        &mut self,
+        tool_id: &str,
+        edge: TrimEdge,
+        fraction: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let duration = self.preview_duration;
+        if duration <= 0.0 {
+            return;
+        }
+        let Some(tool) = self.model.selected_tool() else {
+            return;
+        };
+        if tool.id != tool_id {
+            return;
+        }
+        let range_id = if tool_id == "video-editor" {
+            "trim"
+        } else {
+            "segment"
+        };
+        let options = self.model.options_for(tool);
+        let (from_s, to_s) = match options.get(range_id) {
+            Some(formatshift_core::types::OptionValue::Range { from, to }) => {
+                (from.clone(), to.clone())
+            }
+            _ => (String::new(), String::new()),
+        };
+        let from_secs = from_s.trim().parse::<f64>().unwrap_or(0.0);
+        let to_secs = to_s.trim().parse::<f64>().unwrap_or(duration);
+        let secs = fraction as f64 * duration;
+        let (new_from, new_to) = match edge {
+            TrimEdge::From => (secs.clamp(0.0, (to_secs - 0.1).max(0.0)), to_secs),
+            TrimEdge::To => (from_secs, secs.clamp(from_secs + 0.1, duration)),
+        };
+        self.model.set_option(
+            tool_id,
+            range_id,
+            formatshift_core::types::OptionValue::Range {
+                from: format!("{new_from:.3}"),
+                to: format!("{new_to:.3}"),
+            },
+        );
+        cx.notify();
+    }
+
+    /// Phase C: trim overlay for a timeline — dimmed out-of-range regions
+    /// plus draggable From/To handles. Drag moves write the range option
+    /// continuously, so the preview and the inputs stay in sync.
+    fn trim_overlay(
+        &self,
+        tool_id: &str,
+        from: f32,
+        to: f32,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let handle = |edge: TrimEdge, fraction: f32, side: &str| {
+            div()
+                .id(format!("trim-handle-{side}"))
+                .absolute()
+                .top(px(0.))
+                .bottom(px(0.))
+                .w(px(10.))
+                .bg(t.primary)
+                .rounded_full()
+                .cursor_pointer()
+                .when(side == "from", |d| d.left(gpui_kit::relative(fraction)))
+                .when(side == "to", |d| {
+                    d.right(gpui_kit::relative(1.0 - fraction))
+                })
+                .on_drag(edge, |_edge, _offset, _window, cx| cx.new(|_| TrimGhost))
+                .into_any_element()
+        };
+        let drag_tool = tool_id.to_string();
+        div()
+            .id("workspace-trim-overlay")
+            .absolute()
+            .size_full()
+            .can_drop(|payload, _, _| payload.is::<TrimEdge>())
+            .on_drag_move::<TrimEdge>(cx.listener(
+                move |this, event: &gpui_kit::DragMoveEvent<TrimEdge>, _, cx| {
+                    let edge = *event.drag(cx);
+                    let width = f32::from(event.bounds.size.width);
+                    if width <= 0.0 {
+                        return;
+                    }
+                    let x = f32::from(event.event.position.x - event.bounds.origin.x);
+                    let fraction = (x / width).clamp(0.0, 1.0);
+                    this.apply_trim_drag(&drag_tool, edge, fraction, cx);
+                },
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .w(gpui_kit::relative(from))
+                    .bg(t.scrim),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(0.))
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .w(gpui_kit::relative(1.0 - to))
+                    .bg(t.scrim),
+            )
+            .child(handle(TrimEdge::From, from, "from"))
+            .child(handle(TrimEdge::To, to, "to"))
+            .into_any_element()
+    }
+
+    /// Phase C: the From/To inputs row under the timeline (video) or
+    /// waveform (audio), wired to the same range option entities.
+    fn trim_inputs_bar(&self, tool_id: &str, t: ThemeTokens) -> gpui_kit::AnyElement {
+        let range_id = if tool_id == "video-editor" {
+            "trim"
+        } else {
+            "segment"
+        };
+        let from_key = format!("{tool_id}/{range_id}/from");
+        let to_key = format!("{tool_id}/{range_id}/to");
+        let from = self.option_inputs.get(&from_key);
+        let to = self.option_inputs.get(&to_key);
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .min_w(px(0.))
+            .px_5()
+            .py_3()
+            .border_t_1()
+            .border_color(t.border);
+        if let (Some(from), Some(to)) = (from, to) {
+            bar = bar
+                .child(div().text_xs().text_color(t.text_muted).child("From"))
+                .child(
+                    div()
+                        .w(px(120.))
+                        .flex_shrink_0()
+                        .child(Input::new(from).border_color(t.border)),
+                )
+                .child(div().text_xs().text_color(t.text_muted).child("To"))
+                .child(
+                    div()
+                        .w(px(120.))
+                        .flex_shrink_0()
+                        .child(Input::new(to).border_color(t.border)),
+                )
+                .child(div().flex_1().min_w(px(0.)))
+                .child(
+                    div()
+                        .text_xs()
+                        .min_w(px(0.))
+                        .flex_shrink_1()
+                        .text_ellipsis()
+                        .text_color(t.text_muted)
+                        .child("empty = whole file"),
+                );
+        }
+        bar.into_any_element()
     }
 }

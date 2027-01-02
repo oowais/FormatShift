@@ -2216,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "formatshift-app"
-version = "0.2.31"
+version = "0.2.32"
 dependencies = [
  "embed-resource",
  "formatshift-appmodel",
@@ -2230,14 +2230,14 @@ dependencies = [
 
 [[package]]
 name = "formatshift-appmodel"
-version = "0.2.31"
+version = "0.2.32"
 dependencies = [
  "formatshift-core",
 ]
 
 [[package]]
 name = "formatshift-core"
-version = "0.2.31"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

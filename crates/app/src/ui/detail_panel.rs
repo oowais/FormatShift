@@ -163,6 +163,7 @@ impl AppView {
                 .unwrap_or_default();
             let clear = div()
                 .id("editor-clear")
+                .flex_shrink_0()
                 .px_2()
                 .py_1()
                 .rounded_md()
@@ -179,7 +180,6 @@ impl AppView {
                 div()
                     .mx_5()
                     .mb_3()
-                    .w_full()
                     .min_w(px(0.))
                     .p_3()
                     .rounded_lg()
@@ -369,6 +369,7 @@ impl AppView {
                     );
                 let clear = div()
                     .id("input-clear")
+                    .flex_shrink_0()
                     .px_2()
                     .py_1()
                     .rounded_md()
@@ -401,6 +402,7 @@ impl AppView {
                     .w_full()
                     .min_w(px(0.))
                     .overflow_y_scroll()
+                    .overflow_x_hidden()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -439,9 +441,11 @@ impl AppView {
                             last_header = header;
                         }
                         let option_label = || {
-                            Label::new(spec.label())
-                                .id(format!("option-label-{}", spec.id()))
-                                .text_sm()
+                            div().flex_shrink_1().min_w(px(0.)).child(
+                                Label::new(spec.label())
+                                    .id(format!("option-label-{}", spec.id()))
+                                    .text_sm(),
+                            )
                         };
                         // Pill/switch specs render as one label+control row;
                         // the editor specs render as full-width blocks.
@@ -456,7 +460,7 @@ impl AppView {
                                 .min_w(px(0.))
                                 .py_1()
                                 .child(option_label())
-                                .child(control)
+                                .child(div().flex_shrink_0().child(control))
                         };
                         match spec {
                             OptionSpec::Segmented { choices, .. } => {

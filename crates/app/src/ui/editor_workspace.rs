@@ -112,6 +112,7 @@ impl AppView {
         // Top bar: back navigation, file name, format info.
         let back = div()
             .id("workspace-back")
+            .flex_shrink_0()
             .px_3()
             .py_1()
             .rounded_full()
@@ -125,42 +126,51 @@ impl AppView {
                 this.model.select_tool(None);
                 cx.notify();
             }));
-        let top_bar = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_5()
-            .py_3()
-            .border_b_1()
-            .border_color(t.border)
-            .child(back)
-            .child(
-                div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
-                    file_name
-                        .clone()
-                        .unwrap_or_else(|| tool.map(|t| t.title.to_string()).unwrap_or_default()),
-                ),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.text_muted)
-                    .child(match (tool, &file_size) {
-                        (Some(tool), Some(size)) => format!(
-                            "{} · {} → .{}",
-                            size,
-                            tool.input_formats.join(", ").to_uppercase(),
-                            tool.output_format
-                        ),
-                        (Some(tool), None) => format!(
-                            "{} → .{}",
-                            tool.input_formats.join(", ").to_uppercase(),
-                            tool.output_format
-                        ),
-                        (None, _) => String::new(),
-                    }),
-            );
+        let top_bar =
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .w_full()
+                .min_w(px(0.))
+                .px_5()
+                .py_3()
+                .border_b_1()
+                .border_color(t.border)
+                .child(back)
+                .child(
+                    div()
+                        .text_sm()
+                        .min_w(px(0.))
+                        .text_ellipsis()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(file_name.clone().unwrap_or_else(|| {
+                            tool.map(|t| t.title.to_string()).unwrap_or_default()
+                        })),
+                )
+                .child(div().flex_1().min_w(px(0.)))
+                .child(
+                    div()
+                        .text_xs()
+                        .min_w(px(0.))
+                        .flex_shrink_1()
+                        .text_ellipsis()
+                        .text_color(t.text_muted)
+                        .child(match (tool, &file_size) {
+                            (Some(tool), Some(size)) => format!(
+                                "{} · {} → .{}",
+                                size,
+                                tool.input_formats.join(", ").to_uppercase(),
+                                tool.output_format
+                            ),
+                            (Some(tool), None) => format!(
+                                "{} → .{}",
+                                tool.input_formats.join(", ").to_uppercase(),
+                                tool.output_format
+                            ),
+                            (None, _) => String::new(),
+                        }),
+                );
 
         // Preview surface: drop zone when empty, file card when staged.
         // Media previews (poster frame, waveform, compare view) land in
@@ -276,6 +286,8 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .w_full()
+                    .min_w(px(0.))
                     .px_5()
                     .py_3()
                     .border_t_1()
@@ -286,20 +298,25 @@ impl AppView {
                         .child(
                             div()
                                 .w(px(120.))
+                                .flex_shrink_0()
                                 .child(Input::new(from).border_color(t.border)),
                         )
                         .child(div().text_xs().text_color(t.text_muted).child("To"))
                         .child(
                             div()
                                 .w(px(120.))
+                                .flex_shrink_0()
                                 .child(Input::new(to).border_color(t.border)),
                         )
-                        .child(div().flex_1())
+                        .child(div().flex_1().min_w(px(0.)))
                         .child(
                             div()
                                 .text_xs()
+                                .min_w(px(0.))
+                                .flex_shrink_1()
+                                .text_ellipsis()
                                 .text_color(t.text_muted)
-                                .child("Seconds or HH:MM:SS — empty = whole file"),
+                                .child("empty = whole file"),
                         );
                 }
                 bar.into_any_element()

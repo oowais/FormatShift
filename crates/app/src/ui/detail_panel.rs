@@ -179,6 +179,8 @@ impl AppView {
                 div()
                     .mx_5()
                     .mb_3()
+                    .w_full()
+                    .min_w(px(0.))
                     .p_3()
                     .rounded_lg()
                     .bg(t.surface)
@@ -190,9 +192,10 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().child(name))
+                            .child(div().text_sm().text_ellipsis().child(name))
                             .child(div().text_xs().text_color(t.text_muted).child(size)),
                     )
                     .child(clear),
@@ -211,6 +214,8 @@ impl AppView {
             .flex_col()
             .flex_1()
             .h_full()
+            .w_full()
+            .min_w(px(0.))
             .when_some(tool, |d, tool| {
                 // Phase A: editor tools get the workspace treatment —
                 // compact file card here, drop surface in the center pane.
@@ -219,6 +224,8 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .w_full()
+                    .min_w(px(0.))
                     .px_5()
                     .pt_5()
                     .pb_3()
@@ -391,6 +398,8 @@ impl AppView {
                 let mut scroll = div()
                     .id("inspector-options")
                     .flex_1()
+                    .w_full()
+                    .min_w(px(0.))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
@@ -439,9 +448,12 @@ impl AppView {
                         let row = |control: gpui_kit::AnyElement| {
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
+                                .gap_2()
                                 .w_full()
+                                .min_w(px(0.))
                                 .py_1()
                                 .child(option_label())
                                 .child(control)
@@ -456,7 +468,13 @@ impl AppView {
                                         _ => None,
                                     })
                                     .unwrap_or_default();
-                                let mut pills = div().flex().items_center().gap_1();
+                                let mut pills = div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .w_full()
+                                    .min_w(px(0.));
                                 for (value, label) in choices.iter() {
                                     let selected = *value == current;
                                     let tool_id = tool.id;
@@ -633,8 +651,13 @@ impl AppView {
                                     });
                                 let tool_id = tool.id;
                                 let key = *id;
-                                let mut ratio_pills =
-                                    div().flex().flex_wrap().items_center().gap_1();
+                                let mut ratio_pills = div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .w_full()
+                                    .min_w(px(0.));
                                 for (value, label) in ratios.iter() {
                                     let selected = *value == current_ratio;
                                     let ratio = (*value).to_string();
@@ -677,7 +700,13 @@ impl AppView {
                                     .child(ratio_pills);
                                 // Fill mode only matters once a ratio is picked.
                                 if current_ratio != "original" {
-                                    let mut mode_pills = div().flex().items_center().gap_1();
+                                    let mut mode_pills = div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_1()
+                                        .w_full()
+                                        .min_w(px(0.));
                                     for mode in modes.iter() {
                                         let selected = *mode == current_mode;
                                         let ratio = current_ratio.clone();
@@ -749,7 +778,9 @@ impl AppView {
                         div()
                             .id("output-dir-name")
                             .flex_1()
+                            .min_w(px(0.))
                             .text_sm()
+                            .text_ellipsis()
                             .text_color(t.text_muted)
                             .child(dir_name)
                             .tooltip(tooltip(dir.display().to_string())),

@@ -2223,6 +2223,7 @@ dependencies = [
  "formatshift-core",
  "gpui",
  "gpui-kit",
+ "image",
  "raw-window-handle",
  "windows-sys 0.61.2",
 ]

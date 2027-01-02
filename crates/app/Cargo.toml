@@ -18,6 +18,8 @@ formatshift-appmodel = { path = "../appmodel" }
 # the Kit facade (exact-pinned, official GPUI 0.3.0 backend — NOT GPUI
 # Fast). One GPUI runtime across the workspace.
 gpui-kit = "=1.2.0"
+# Video playback: raw frame decoding from ffmpeg pipe into RenderImage.
+image = { version = "0.25", default-features = false }
 # Window icon (post-#20 polish): raw handle access for the Win32 HWND
 # (GPUI 0.3's WindowOptions::icon is X11-only) plus the Win32 calls that
 # set the title-bar/taskbar icon. windows-sys matches the version already

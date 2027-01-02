@@ -151,6 +151,8 @@ pub struct StreamInfo {
     pub width: u32,
     pub height: u32,
     pub duration: f64,
+    /// Average frame rate of the first video stream (0.0 if unknown).
+    pub fps: f64,
 }
 
 /// Recover a poisoned mutex guard: a panicking job must not take down
@@ -197,7 +199,7 @@ pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,width,height",
+            "stream=codec_type,codec_name,width,height,avg_frame_rate",
             "-of",
             "default=noprint_wrappers=1",
         ])
@@ -239,6 +241,21 @@ pub fn probe_streams(ffprobe: &Path, input: &Path) -> Result<StreamInfo> {
             }
             "height" if current_is_video && info.height == 0 => {
                 info.height = value.parse().unwrap_or(0);
+            }
+            "avg_frame_rate" if current_is_video && info.fps == 0.0 => {
+                // ffprobe reports rational rates like "30000/1001".
+                info.fps = value
+                    .split_once('/')
+                    .map(|(num, den)| {
+                        let n: f64 = num.parse().unwrap_or(0.0);
+                        let d: f64 = den.parse().unwrap_or(1.0);
+                        if d > 0.0 {
+                            n / d
+                        } else {
+                            0.0
+                        }
+                    })
+                    .unwrap_or_else(|| value.parse().unwrap_or(0.0));
             }
             _ => {}
         }

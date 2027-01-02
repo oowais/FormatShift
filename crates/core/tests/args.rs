@@ -49,6 +49,7 @@ fn streams(video: Option<&str>, audio: Option<&str>) -> StreamInfo {
         width: 128,
         height: 96,
         duration: 1.0,
+        fps: 0.0,
     }
 }
 
@@ -64,6 +65,7 @@ fn multi_streams(kinds: &[(&str, &str)]) -> StreamInfo {
         width: 128,
         height: 96,
         duration: 1.0,
+        fps: 0.0,
     }
 }
 

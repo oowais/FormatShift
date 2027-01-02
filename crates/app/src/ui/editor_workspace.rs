@@ -18,8 +18,6 @@ enum PreviewData {
     Poster {
         path: std::path::PathBuf,
         filmstrip: Option<std::path::PathBuf>,
-        /// Individual frames at spread timestamps for simulated playback.
-        frames: Vec<std::path::PathBuf>,
         width: u32,
         height: u32,
         duration: f64,
@@ -99,8 +97,7 @@ impl AppView {
         // Reset zoom and stop playback when a new file is staged.
         if self.preview_loaded_for.as_deref() != Some(&input) {
             self.media_zoom = 1.0;
-            self.is_playing = false;
-            self.play_frame_index = 0;
+            self.stop_video_player();
         }
         if tool_id == "image-resizer" {
             // Rendered directly from the file by the img element.
@@ -167,26 +164,9 @@ impl AppView {
                             )
                             .ok()
                             .map(|_| strip);
-                            // Simulated playback: 6 frames spread across
-                            // the duration, cycled on a timer by the play
-                            // button. Small and fast to generate.
-                            let mut frames = Vec::new();
-                            for i in 0..6 {
-                                let ts = info.duration * (i as f64 + 0.5) / 6.0;
-                                let fp = std::env::temp_dir().join(format!(
-                                    "formatshift-play-{}-{generation}-{i}.png",
-                                    std::process::id()
-                                ));
-                                if formatshift_core::ffmpeg::poster_frame(&rt.bin, &input, &fp, ts)
-                                    .is_ok()
-                                {
-                                    frames.push(fp);
-                                }
-                            }
                             Some(PreviewData::Poster {
                                 path: out,
                                 filmstrip,
-                                frames,
                                 width: info.width,
                                 height: info.height,
                                 duration: info.duration,
@@ -217,7 +197,6 @@ impl AppView {
                     Some(PreviewData::Poster {
                         path,
                         filmstrip,
-                        frames,
                         width,
                         height,
                         duration,
@@ -228,12 +207,8 @@ impl AppView {
                         if let Some(old) = view.preview_filmstrip.take() {
                             let _ = std::fs::remove_file(old);
                         }
-                        for old in view.preview_frames.drain(..) {
-                            let _ = std::fs::remove_file(old);
-                        }
                         view.preview_poster = Some(path);
                         view.preview_filmstrip = filmstrip;
-                        view.preview_frames = frames;
                         view.preview_width = width;
                         view.preview_height = height;
                         view.preview_duration = duration;
@@ -592,15 +567,26 @@ impl AppView {
                             16.0 / 9.0
                         };
                         let (rx, ry, rw, rh) = self.crop_fractions("video-editor");
-                        // When playing, show the current playback frame
-                        // instead of the static poster.
-                        let display_img = if self.is_playing && !self.preview_frames.is_empty() {
-                            let idx = self.play_frame_index % self.preview_frames.len();
-                            self.preview_frames[idx].clone()
+                        // When playing, render the latest decoded frame
+                        // from the ffmpeg pipe; otherwise show the poster.
+                        let media: gpui_kit::AnyElement = if self.player_playing {
+                            if let Some(frame) = &self.current_frame {
+                                gpui_kit::img(frame.clone())
+                                    .object_fit(gpui_kit::ObjectFit::Fill)
+                                    .size_full()
+                                    .into_any_element()
+                            } else {
+                                gpui_kit::img(poster.as_path())
+                                    .object_fit(gpui_kit::ObjectFit::Fill)
+                                    .size_full()
+                                    .into_any_element()
+                            }
                         } else {
-                            poster.clone()
+                            gpui_kit::img(poster.as_path())
+                                .object_fit(gpui_kit::ObjectFit::Fill)
+                                .size_full()
+                                .into_any_element()
                         };
-                        let has_frames = !self.preview_frames.is_empty();
                         return self.media_frame(
                             div()
                                 .relative()
@@ -608,13 +594,9 @@ impl AppView {
                                 .max_w_full()
                                 .max_h_full()
                                 .w_full()
-                                .child(
-                                    gpui_kit::img(display_img.as_path())
-                                        .object_fit(gpui_kit::ObjectFit::Fill)
-                                        .size_full(),
-                                )
+                                .child(media)
                                 .child(self.crop_overlay("video-editor", (rx, ry, rw, rh), t, cx))
-                                .when(has_frames, |d| d.child(self.play_button(t, cx)))
+                                .child(self.play_button(t, cx))
                                 .into_any_element(),
                             t,
                             cx,
@@ -802,11 +784,11 @@ impl AppView {
             .into_any_element()
     }
 
-    /// Simulated play/pause button overlaid at the center of the video
-    /// poster. Toggles `is_playing`; while playing, a timer cycles
-    /// through the pre-generated preview frames.
+    /// Real-time play/pause button overlaid at the center of the video
+    /// poster. Toggles the ffmpeg rawvideo pipe player; while playing,
+    /// a timer polls the frame channel at the video's native FPS.
     fn play_button(&self, t: ThemeTokens, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let playing = self.is_playing;
+        let playing = self.player_playing;
         div()
             .id("video-play-button")
             .absolute()
@@ -831,30 +813,68 @@ impl AppView {
                     .child(if playing { "❚❚" } else { "▶" }),
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.is_playing = !this.is_playing;
-                if this.is_playing {
-                    this.play_frame_index = 0;
-                    this.start_play_timer(cx);
+                if this.player_playing {
+                    this.stop_video_player();
+                } else {
+                    this.start_video_player(cx);
                 }
                 cx.notify();
             }))
             .into_any_element()
     }
 
-    /// Advance the simulated playback frame on a timer while `is_playing`.
-    /// The loop exits when playback stops or the view is dropped.
-    fn start_play_timer(&self, cx: &mut Context<Self>) {
+    /// Spawn the real-time video player: ffmpeg decodes to raw BGRA
+    /// frames on a pipe, a background thread wraps them in RenderImage,
+    /// and a timer polls the channel at the native frame rate.
+    fn start_video_player(&mut self, cx: &mut Context<Self>) {
+        let Some(tool) = self.model.selected_tool() else {
+            return;
+        };
+        if tool.id != "video-editor" {
+            return;
+        }
+        let Some(input) = self.model.input_files().first().cloned() else {
+            return;
+        };
+        let Ok(rt) = formatshift_core::runtime::resolve_any() else {
+            return;
+        };
+        let Ok(player) =
+            crate::video_player::VideoPlayer::spawn(&rt.bin.ffmpeg, &rt.bin.ffprobe, &input)
+        else {
+            return;
+        };
+        let fps = player.fps;
+        self.video_player = Some(player);
+        self.player_playing = true;
+        self.current_frame = None;
+
+        // Poll the frame channel at the video's native frame rate.
+        let interval = std::time::Duration::from_secs_f64(1.0 / fps.max(1.0));
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(200))
-                .await;
+            cx.background_executor().timer(interval).await;
             let keep_going = this
                 .update(cx, |view, cx| {
-                    if !view.is_playing || view.preview_frames.is_empty() {
+                    if !view.player_playing {
                         return false;
                     }
-                    view.play_frame_index = (view.play_frame_index + 1) % view.preview_frames.len();
-                    cx.notify();
+                    let finished = view
+                        .video_player
+                        .as_ref()
+                        .map(|p| p.is_finished())
+                        .unwrap_or(true);
+                    let frame = view.video_player.as_ref().and_then(|p| p.try_recv_latest());
+                    if let Some(frame) = frame {
+                        view.current_frame = Some(frame);
+                        cx.notify();
+                    }
+                    if finished {
+                        // End of video — stop playback, keep last frame.
+                        view.player_playing = false;
+                        view.video_player = None;
+                        cx.notify();
+                        return false;
+                    }
                     true
                 })
                 .unwrap_or(false);
@@ -863,6 +883,14 @@ impl AppView {
             }
         })
         .detach();
+    }
+
+    /// Stop playback: drop the player (kills ffmpeg, joins reader
+    /// thread) and clear the current frame.
+    fn stop_video_player(&mut self) {
+        self.player_playing = false;
+        self.video_player = None;
+        self.current_frame = None;
     }
 
     /// Export progress overlay shown on the media area while a job for

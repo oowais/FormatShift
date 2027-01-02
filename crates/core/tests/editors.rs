@@ -53,6 +53,7 @@ fn info() -> StreamInfo {
         width: 128,
         height: 96,
         duration: 1.0,
+        fps: 0.0,
     }
 }
 
@@ -209,6 +210,7 @@ fn video_editor_crop_rect_composes_with_resolution() {
         width: 128,
         height: 2160,
         duration: 1.0,
+        fps: 0.0,
     };
     let args = build_video_editor_args(
         Path::new("in.mp4"),

@@ -135,6 +135,9 @@ impl AppView {
     /// the user re-clicks Convert once it is installed. FFmpeg is gated
     /// per job on the capabilities the staged input actually needs
     /// (issue #23); the upscaler stays a plain status check.
+    ///
+    /// The capability resolve runs `ffmpeg -version` (~50-100ms), so it
+    /// is dispatched to a background task — the UI never blocks on it.
     pub(crate) fn submit_jobs(&mut self, cx: &mut Context<Self>) {
         let Some(tool) = self.model.selected_tool() else {
             return;
@@ -154,44 +157,67 @@ impl AppView {
         // Issue #23: gate FFmpeg on the capabilities THIS job needs, not
         // on mere existence. The resolver's reason is shown in the
         // consent dialog.
-        if let Some(first) = self.model.input_files().first() {
-            let input_ext = first
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            // Mirror the engine's output-extension resolution (phase D:
-            // the audio cropper's Save-as option overrides it) so the
-            // capability gate checks the encoder the job will actually use.
-            let output_ext = if tool.id == "audio-cropper" {
-                match options.choice("format", "same").as_str() {
-                    "same" => input_ext.clone(),
-                    other => other.to_string(),
+        let Some(first) = self.model.input_files().first().cloned() else {
+            if self.model.submit_staged(&self.engine).is_ok() {
+                self.spawn_job_poller(cx);
+            }
+            cx.notify();
+            return;
+        };
+        let input_ext = first
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        // Mirror the engine's output-extension resolution (phase D:
+        // the audio cropper's Save-as option overrides it) so the
+        // capability gate checks the encoder the job will actually use.
+        let output_ext = if tool.id == "audio-cropper" {
+            match options.choice("format", "same").as_str() {
+                "same" => input_ext.clone(),
+                other => other.to_string(),
+            }
+        } else if tool.output_format == "same" {
+            input_ext.clone()
+        } else {
+            tool.output_format.to_string()
+        };
+        let caps = required_caps_for_job(tool, &input_ext, &output_ext, &options);
+        if caps.is_empty() {
+            // No FFmpeg needed — submit immediately.
+            if self.model.submit_staged(&self.engine).is_ok() {
+                self.spawn_job_poller(cx);
+            }
+            cx.notify();
+            return;
+        }
+        // FFmpeg caps needed — resolve off-thread so the UI never blocks
+        // on `ffmpeg -version`.
+        let tool_id = tool.id.to_string();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { resolve_with_caps(&tool_id, &caps) })
+                .await;
+            let _ = this.update(cx, |view, cx| match result {
+                Ok(_) => {
+                    if view.model.submit_staged(&view.engine).is_ok() {
+                        view.spawn_job_poller(cx);
+                    }
+                    cx.notify();
                 }
-            } else if tool.output_format == "same" {
-                input_ext.clone()
-            } else {
-                tool.output_format.to_string()
-            };
-            let caps = required_caps_for_job(tool, &input_ext, &output_ext, &options);
-            if !caps.is_empty() {
-                if let Err(e) = resolve_with_caps(tool.id, &caps) {
+                Err(e) => {
                     let reason = match e {
                         Error::RuntimeRequired { reason, .. } => reason,
                         other => other.to_string(),
                     };
-                    self.model
+                    view.model
                         .open_runtime_dialog_with_reason(RuntimeKind::Ffmpeg, reason);
                     cx.notify();
-                    return;
                 }
-            }
-        }
-        if self.model.submit_staged(&self.engine).is_ok() {
-            self.spawn_job_poller(cx);
-        }
-        // Failures surface as model.submit_error in the panel.
-        cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Fold engine events into the model while any job is active; stops

@@ -18,6 +18,8 @@ enum PreviewData {
     Poster {
         path: std::path::PathBuf,
         filmstrip: Option<std::path::PathBuf>,
+        /// Individual frames at spread timestamps for simulated playback.
+        frames: Vec<std::path::PathBuf>,
         width: u32,
         height: u32,
         duration: f64,
@@ -88,9 +90,11 @@ impl AppView {
             return;
         };
         let tool_id = tool.id;
-        // Reset zoom when a new file is staged.
+        // Reset zoom and stop playback when a new file is staged.
         if self.preview_loaded_for.as_deref() != Some(&input) {
             self.media_zoom = 1.0;
+            self.is_playing = false;
+            self.play_frame_index = 0;
         }
         if tool_id == "image-resizer" {
             // Rendered directly from the file by the img element.
@@ -135,9 +139,26 @@ impl AppView {
                             )
                             .ok()
                             .map(|_| strip);
+                            // Simulated playback: 6 frames spread across
+                            // the duration, cycled on a timer by the play
+                            // button. Small and fast to generate.
+                            let mut frames = Vec::new();
+                            for i in 0..6 {
+                                let ts = info.duration * (i as f64 + 0.5) / 6.0;
+                                let fp = std::env::temp_dir().join(format!(
+                                    "formatshift-play-{}-{generation}-{i}.png",
+                                    std::process::id()
+                                ));
+                                if formatshift_core::ffmpeg::poster_frame(&rt.bin, &input, &fp, ts)
+                                    .is_ok()
+                                {
+                                    frames.push(fp);
+                                }
+                            }
                             Some(PreviewData::Poster {
                                 path: out,
                                 filmstrip,
+                                frames,
                                 width: info.width,
                                 height: info.height,
                                 duration: info.duration,
@@ -168,6 +189,7 @@ impl AppView {
                     Some(PreviewData::Poster {
                         path,
                         filmstrip,
+                        frames,
                         width,
                         height,
                         duration,
@@ -178,8 +200,12 @@ impl AppView {
                         if let Some(old) = view.preview_filmstrip.take() {
                             let _ = std::fs::remove_file(old);
                         }
+                        for old in view.preview_frames.drain(..) {
+                            let _ = std::fs::remove_file(old);
+                        }
                         view.preview_poster = Some(path);
                         view.preview_filmstrip = filmstrip;
+                        view.preview_frames = frames;
                         view.preview_width = width;
                         view.preview_height = height;
                         view.preview_duration = duration;
@@ -538,6 +564,15 @@ impl AppView {
                             16.0 / 9.0
                         };
                         let (rx, ry, rw, rh) = self.crop_fractions("video-editor");
+                        // When playing, show the current playback frame
+                        // instead of the static poster.
+                        let display_img = if self.is_playing && !self.preview_frames.is_empty() {
+                            let idx = self.play_frame_index % self.preview_frames.len();
+                            self.preview_frames[idx].clone()
+                        } else {
+                            poster.clone()
+                        };
+                        let has_frames = !self.preview_frames.is_empty();
                         return self.media_frame(
                             div()
                                 .relative()
@@ -546,11 +581,12 @@ impl AppView {
                                 .max_h_full()
                                 .w_full()
                                 .child(
-                                    gpui_kit::img(poster.as_path())
+                                    gpui_kit::img(display_img.as_path())
                                         .object_fit(gpui_kit::ObjectFit::Fill)
                                         .size_full(),
                                 )
                                 .child(self.crop_overlay("video-editor", (rx, ry, rw, rh), t, cx))
+                                .when(has_frames, |d| d.child(self.play_button(t, cx)))
                                 .into_any_element(),
                             t,
                             cx,
@@ -654,6 +690,147 @@ impl AppView {
             .into_any_element()
     }
 
+    /// Simulated play/pause button overlaid at the center of the video
+    /// poster. Toggles `is_playing`; while playing, a timer cycles
+    /// through the pre-generated preview frames.
+    fn play_button(&self, t: ThemeTokens, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let playing = self.is_playing;
+        div()
+            .id("video-play-button")
+            .absolute()
+            .left(gpui_kit::relative(0.5))
+            .top(gpui_kit::relative(0.5))
+            .size(px(56.))
+            .ml(px(-28.))
+            .mt(px(-28.))
+            .rounded_full()
+            .bg(t.scrim)
+            .border_1()
+            .border_color(t.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(t.primary.opacity(0.8)))
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(t.text)
+                    .child(if playing { "❚❚" } else { "▶" }),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.is_playing = !this.is_playing;
+                if this.is_playing {
+                    this.play_frame_index = 0;
+                    this.start_play_timer(cx);
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Advance the simulated playback frame on a timer while `is_playing`.
+    /// The loop exits when playback stops or the view is dropped.
+    fn start_play_timer(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+            let keep_going = this
+                .update(cx, |view, cx| {
+                    if !view.is_playing || view.preview_frames.is_empty() {
+                        return false;
+                    }
+                    view.play_frame_index = (view.play_frame_index + 1) % view.preview_frames.len();
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !keep_going {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Export progress overlay shown on the media area while a job for
+    /// the current tool is running. Semi-transparent so the media stays
+    /// visible behind it.
+    fn export_progress_overlay(
+        &self,
+        t: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let tool = self.model.selected_tool();
+        let Some(tool) = tool else {
+            return div().into_any_element();
+        };
+        let running = self.model.jobs().into_iter().find(|j| {
+            j.tool_id == tool.id && j.status == formatshift_core::types::JobStatus::Running
+        });
+        let Some(job) = running else {
+            return div().into_any_element();
+        };
+        let pct = (job.progress * 100.0).round() as u32;
+        let job_id = job.id;
+        div()
+            .absolute()
+            .size_full()
+            .bg(t.scrim.opacity(0.85))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child("Exporting…"),
+            )
+            .child(
+                div()
+                    .w(px(240.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(t.surface_hover)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui_kit::relative(job.progress.clamp(0.0, 1.0)))
+                            .rounded_full()
+                            .bg(t.primary),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .child(format!("{pct}%")),
+            )
+            .child(
+                div()
+                    .id("export-cancel")
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .border_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+                    .child("Cancel")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.engine.cancel(job_id);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// Media frame: wraps editor preview content in a scroll + zoom
     /// container. At zoom = 1.0 the content fits the viewport; above 1.0
     /// scrollbars appear; below 1.0 it shrinks. Zoom controls float in
@@ -692,6 +869,7 @@ impl AppView {
                     ),
             )
             .child(self.zoom_controls(t, cx))
+            .child(self.export_progress_overlay(t, cx))
             .into_any_element()
     }
 
@@ -951,14 +1129,43 @@ impl AppView {
                 .absolute()
                 .top(px(0.))
                 .bottom(px(0.))
-                .w(px(10.))
+                .w(px(14.))
                 .bg(t.primary)
                 .rounded_full()
+                .border_1()
+                .border_color(t.on_primary)
                 .cursor_pointer()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
                 .when(side == "from", |d| d.left(gpui_kit::relative(fraction)))
                 .when(side == "to", |d| {
                     d.right(gpui_kit::relative(1.0 - fraction))
                 })
+                // Grip lines for visual affordance.
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(12.))
+                        .rounded_full()
+                        .bg(t.on_primary.opacity(0.7)),
+                )
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(12.))
+                        .rounded_full()
+                        .bg(t.on_primary.opacity(0.7)),
+                )
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(12.))
+                        .rounded_full()
+                        .bg(t.on_primary.opacity(0.7)),
+                )
                 .on_drag(edge, |_edge, _offset, _window, cx| cx.new(|_| TrimGhost))
                 .into_any_element()
         };

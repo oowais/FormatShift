@@ -71,8 +71,14 @@ struct CompareDrag;
 
 impl AppView {
     /// True for tools that get the dedicated workspace center pane.
+    /// Includes the three interactive editors plus the two utilities
+    /// (privacy cleaner, video to frames) — all benefit from the full-
+    /// height workspace with file card and grouped options.
     pub(crate) fn is_editor_tool(tool: &formatshift_core::types::Tool) -> bool {
-        matches!(tool.kind, ToolKind::Editor)
+        matches!(
+            tool.kind,
+            ToolKind::Editor | ToolKind::Metadata | ToolKind::Frames
+        )
     }
 
     /// Kick off background preview generation for the staged file.
@@ -104,6 +110,28 @@ impl AppView {
             self.schedule_resize_preview(cx);
             return;
         }
+        if tool_id == "privacy-cleaner" {
+            // Image inputs render directly; other types show a metadata
+            // summary in the workspace (no media preview needed).
+            let is_image = input
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| {
+                    matches!(
+                        e.to_lowercase().as_str(),
+                        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "avif"
+                    )
+                })
+                .unwrap_or(false);
+            if is_image {
+                self.preview_loaded_for = Some(input);
+                return;
+            }
+            // Non-image: mark as loaded so the workspace shows the file
+            // card without a media preview.
+            self.preview_loaded_for = Some(input);
+            return;
+        }
         self.preview_generation += 1;
         let generation = self.preview_generation;
         self.preview_loaded_for = Some(input.clone());
@@ -116,7 +144,7 @@ impl AppView {
                 .spawn(async move {
                     let rt = formatshift_core::runtime::resolve_any().ok()?;
                     match tool_id {
-                        "video-editor" => {
+                        "video-editor" | "video-to-frames" => {
                             let info =
                                 formatshift_core::ffmpeg::probe_streams(&rt.bin.ffprobe, &input)
                                     .ok()?;
@@ -626,6 +654,90 @@ impl AppView {
                     return self.media_frame(timeline.into_any_element(), t, cx);
                 }
                 self.media_frame(self.preview_status_text(t), t, cx)
+            }
+            "video-to-frames" => {
+                // Poster preview, same source as the video editor but
+                // without crop/play overlays — this tool extracts frames.
+                if loaded {
+                    if let Some(poster) = &self.preview_poster {
+                        let aspect = if self.preview_width > 0 && self.preview_height > 0 {
+                            self.preview_width as f32 / self.preview_height as f32
+                        } else {
+                            16.0 / 9.0
+                        };
+                        return self.media_frame(
+                            div()
+                                .relative()
+                                .aspect_ratio(aspect)
+                                .max_w_full()
+                                .max_h_full()
+                                .w_full()
+                                .child(
+                                    gpui_kit::img(poster.as_path())
+                                        .object_fit(gpui_kit::ObjectFit::Fill)
+                                        .size_full(),
+                                )
+                                .into_any_element(),
+                            t,
+                            cx,
+                        );
+                    }
+                }
+                self.media_frame(self.preview_status_text(t), t, cx)
+            }
+            "privacy-cleaner" => {
+                // Image inputs render directly; other types get a simple
+                // info message (metadata is shown in the inspector).
+                let is_image = input
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        matches!(
+                            e.to_lowercase().as_str(),
+                            "jpg"
+                                | "jpeg"
+                                | "png"
+                                | "gif"
+                                | "webp"
+                                | "bmp"
+                                | "tif"
+                                | "tiff"
+                                | "avif"
+                        )
+                    })
+                    .unwrap_or(false);
+                if is_image {
+                    return self.media_frame(
+                        gpui_kit::img(input)
+                            .object_fit(gpui_kit::ObjectFit::Contain)
+                            .size_full()
+                            .into_any_element(),
+                        t,
+                        cx,
+                    );
+                }
+                self.media_frame(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(t.text_muted)
+                                .child("Metadata inspection — no media preview"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.text_muted)
+                                .child("Run the cleaner to see what metadata will be stripped."),
+                        )
+                        .into_any_element(),
+                    t,
+                    cx,
+                )
             }
             _ => self.media_frame(self.preview_status_text(t), t, cx),
         }

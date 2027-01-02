@@ -899,6 +899,7 @@ fn editor_sections(tool_id: &str) -> &'static [(&'static str, &'static [&'static
             ("Shape", &["aspect"]),
             ("Method", &["upscale"]),
         ],
+        "video-to-frames" => &[("Frames", &["interval"]), ("Output", &["output"])],
         _ => &[],
     }
 }

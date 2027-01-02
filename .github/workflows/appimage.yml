@@ -70,12 +70,13 @@ jobs:
             packaging/out/*.AppImage.sha256
 
       # Tag builds also publish to the repo's Releases section.
-      - name: Generate changelog
-        run: python3 packaging/generate-changelog.py --to HEAD --title "FormatShift ${{ github.ref_name }}" --prepend packaging/release-notes-header.md --output packaging/out/CHANGELOG.md
-
+      # NOTE: only the AppImage + sha256 are uploaded here. The Windows
+      # release job owns the release body (CHANGELOG.md) and appcast —
+      # having both jobs write them raced and dropped assets (v0.2.24).
       - name: Publish to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: packaging/out/*
-          body_path: packaging/out/CHANGELOG.md
+          files: |
+            packaging/out/*.AppImage
+            packaging/out/*.AppImage.sha256

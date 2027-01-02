@@ -124,6 +124,83 @@ impl AppView {
         (inputs, sliders)
     }
 
+    /// Phase A: compact file card for editor tools — the big drop zone
+    /// moves to the workspace center pane. "Add files" stays here like
+    /// the reference layout, with the staged file card below it.
+    fn editor_file_card(&mut self, t: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = self.model.input_files();
+        let add = div()
+            .id("editor-add-files")
+            .mx_5()
+            .mb_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_dashed()
+            .border_color(t.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.text_muted))
+            .child(
+                gpui_kit::svg()
+                    .path("icons/plus.svg")
+                    .size(px(14.))
+                    .text_color(t.text_muted),
+            )
+            .child(div().text_sm().text_color(t.text_muted).child("Add files"))
+            .on_click(cx.listener(|this, _, _, cx| this.pick_input_files(cx)));
+        let mut col = div().flex().flex_col().child(add);
+        if let Some(first) = files.first() {
+            let name = first
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let size = std::fs::metadata(first)
+                .map(|m| format!("{:.1} KB", m.len() as f64 / 1024.0))
+                .unwrap_or_default();
+            let clear = div()
+                .id("editor-clear")
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .text_xs()
+                .text_color(t.text_muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+                .child("Clear")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model.clear_input_files();
+                    cx.notify();
+                }));
+            col = col.child(
+                div()
+                    .mx_5()
+                    .mb_3()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(t.border)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child(name))
+                            .child(div().text_xs().text_color(t.text_muted).child(size)),
+                    )
+                    .child(clear),
+            );
+        }
+        col
+    }
+
     pub(crate) fn render_detail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.model.selected_tool();
         let options = tool.map(|t| self.model.options_for(t));
@@ -135,6 +212,9 @@ impl AppView {
             .flex_1()
             .h_full()
             .when_some(tool, |d, tool| {
+                // Phase A: editor tools get the workspace treatment —
+                // compact file card here, drop surface in the center pane.
+                let is_editor = Self::is_editor_tool(tool);
                 let header = div()
                     .flex()
                     .flex_col()
@@ -294,14 +374,19 @@ impl AppView {
                         this.model.clear_input_files();
                         cx.notify();
                     }));
-                let input_section = div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .mx_5()
-                    .mb_3()
-                    .child(pick_zone)
-                    .when(!files.is_empty(), |d| d.child(clear));
+                let input_section = if is_editor {
+                    self.editor_file_card(t, cx).into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .mx_5()
+                        .mb_3()
+                        .child(pick_zone)
+                        .when(!files.is_empty(), |d| d.child(clear))
+                        .into_any_element()
+                };
 
                 let mut scroll = div()
                     .id("inspector-options")
@@ -312,7 +397,38 @@ impl AppView {
                     .gap_1()
                     .px_5();
                 if let Some(options) = &options {
-                    for spec in tool.options {
+                    // Phase A: editors group options under section headers
+                    // and render TextRange specs in the workspace bottom
+                    // bar instead; other tools keep the flat list.
+                    let mut ordered: Vec<(&OptionSpec, Option<&str>)> = Vec::new();
+                    if is_editor {
+                        for (header, ids) in editor_sections(tool.id) {
+                            for id in *ids {
+                                if let Some(spec) = tool.options.iter().find(|s| s.id() == *id) {
+                                    ordered.push((spec, Some(*header)));
+                                }
+                            }
+                        }
+                        for spec in tool.options {
+                            if !ordered.iter().any(|(s, _)| s.id() == spec.id())
+                                && !matches!(spec, OptionSpec::TextRange { .. })
+                            {
+                                ordered.push((spec, None));
+                            }
+                        }
+                    } else {
+                        for spec in tool.options {
+                            ordered.push((spec, None));
+                        }
+                    }
+                    let mut last_header: Option<&str> = None;
+                    for (spec, header) in ordered {
+                        if is_editor && header != last_header {
+                            if let Some(h) = header {
+                                scroll = scroll.child(section_header(h, t));
+                            }
+                            last_header = header;
+                        }
                         let option_label = || {
                             Label::new(spec.label())
                                 .id(format!("option-label-{}", spec.id()))
@@ -692,7 +808,7 @@ impl AppView {
                 let footer = div().border_t_1().border_color(t.border).p_4().child(
                     Button::new("convert")
                         .primary()
-                        .label("Convert")
+                        .label(if is_editor { "Export" } else { "Convert" })
                         .w_full()
                         .large()
                         .disabled(!can_convert)
@@ -719,6 +835,31 @@ impl AppView {
 }
 
 /// One recent-job row: tool, status, error, and contextual actions.
+/// Phase A: option section grouping for editor tools (header, option ids).
+/// Options not listed render after the sections without a header.
+fn editor_sections(tool_id: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    match tool_id {
+        "video-editor" => &[("Shape", &["aspect"]), ("Sound", &["mute"])],
+        "audio-cropper" => &[("Fade", &["fade_in", "fade_out"])],
+        "image-resizer" => &[
+            ("Size", &["scale", "width", "height", "keep_aspect"]),
+            ("Shape", &["aspect"]),
+            ("Method", &["upscale"]),
+        ],
+        _ => &[],
+    }
+}
+
+fn section_header(label: &str, t: ThemeTokens) -> impl IntoElement {
+    div()
+        .pt_3()
+        .pb_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_muted)
+        .child(label.to_uppercase())
+}
+
 fn job_row(job: &JobView, t: ThemeTokens, cx: &mut Context<AppView>) -> impl IntoElement {
     let tool_title = find_tool(&job.tool_id)
         .map(|tool| tool.title.to_string())

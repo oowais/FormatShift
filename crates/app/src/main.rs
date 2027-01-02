@@ -814,4 +814,43 @@ mod tests {
             assert!(change.is_focused(window));
         });
     }
+
+    /// Phase A editor redesign: selecting an editor tool swaps the center
+    /// pane to the workspace — drawing must not panic for any editor, with
+    /// or without a staged file, and converters keep the tool grid.
+    #[gpui_kit::test]
+    fn editor_workspace_renders_for_all_editors(cx: &mut TestAppContext) {
+        let (view, cx) = test_view(cx);
+        for tool in ["video-editor", "audio-cropper", "image-resizer"] {
+            cx.update(|window, cx| {
+                view.update(cx, |this, view_cx| {
+                    this.model.select_tool(Some(tool));
+                    view_cx.notify();
+                });
+                window.draw(cx).clear(cx);
+            });
+        }
+
+        // Staged-file branch: file card plus bottom-bar trim inputs.
+        let input = std::env::temp_dir().join(format!("formatshift-ws-{}.mp4", std::process::id()));
+        std::fs::write(&input, b"x").unwrap();
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("video-editor"));
+                this.model.set_input_files(vec![input.clone()]);
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        let _ = std::fs::remove_file(&input);
+
+        // A converter restores the tool grid center.
+        cx.update(|window, cx| {
+            view.update(cx, |this, view_cx| {
+                this.model.select_tool(Some("mp4-to-gif"));
+                view_cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
 }

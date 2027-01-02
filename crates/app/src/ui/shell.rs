@@ -25,7 +25,14 @@ impl AppView {
             self.sidebar_expanded_width
         };
         let sidebar = self.render_sidebar(cx);
-        let center = self.render_center(cx);
+        // Editor tools get a dedicated workspace center pane (phase A of
+        // the editor redesign); everything else keeps the tool grid.
+        let center = match self.model.selected_tool() {
+            Some(tool) if Self::is_editor_tool(tool) => {
+                self.render_editor_workspace(cx).into_any_element()
+            }
+            _ => self.render_center(cx).into_any_element(),
+        };
         let inspector = self.render_detail(cx);
         let view = cx.entity().downgrade();
         // Issue #20 item 12: modal command palette above the shell.
